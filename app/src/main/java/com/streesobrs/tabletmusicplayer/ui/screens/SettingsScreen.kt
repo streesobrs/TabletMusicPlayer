@@ -74,6 +74,7 @@ fun SettingsScreen(
         is UpdateStatus.Failed -> "上次检查失败：${status.message}，点击重试"
     }
     var showChannelDialog by remember { mutableStateOf(false) }
+    val buildTypeLabel = if (versionName.contains("-debug", ignoreCase = true)) "Debug 测试版" else "Release 正式版"
     val updateBusy = updateState.status is UpdateStatus.Checking ||
         updateState.status is UpdateStatus.Downloading
     val hasUpdate = updateState.status is UpdateStatus.Available ||
@@ -177,7 +178,7 @@ fun SettingsScreen(
                 SettingRow(
                     icon = Icons.Rounded.Info,
                     title = "Tablet Music Player",
-                    subtitle = "版本 v$versionName · 为平板打造的本地音乐播放器\nJetpack Compose · Material 3 · Media3",
+                    subtitle = "版本 v$versionName（$buildTypeLabel）· 为平板打造的本地音乐播放器\nJetpack Compose · Material 3 · Media3",
                 )
             }
         }

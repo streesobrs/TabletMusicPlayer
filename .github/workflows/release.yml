@@ -1,12 +1,10 @@
 name: Release
 
-# 推送到 master 时：检查版本号 -> 跑单测 -> 构建 Release APK -> 提交版本号并打 tag -> 创建 GitHub Release
+# 只有手动触发才会发布正式版：仓库 Actions 页面 → Release → Run workflow（选择递增方式）
+# 日常推送到 master 只会运行 Debug 工作流构建测试版，不会改动版本号，也不会发布正式版
 # 版本规则（auto）：当前 VERSION_NAME 对应的 tag 尚不存在时直接发布当前版本（首次发布 v0.0.1）；
 # 已存在时自动 patch +1（0.0.2、0.0.3…），同时 versionCode +1，遵循 Android 版本号规范。
-# 也可以在 Actions 页面手动触发 Release 并选择递增方式（auto / patch / minor / major / none）
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
     inputs:
       bump:
@@ -21,7 +19,7 @@ on:
           - none
 
 concurrency:
-  group: release-master
+  group: release
   cancel-in-progress: false
 
 permissions:
@@ -29,9 +27,7 @@ permissions:
 
 jobs:
   release:
-    name: 自动发版
-    # 版本号提交、以及带 [skip ci] / [skip release] 的提交不触发自动发版
-    if: ${{ github.event_name == 'workflow_dispatch' || (!contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')) }}
+    name: 发布正式版
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
@@ -84,12 +80,10 @@ jobs:
           fi
           VERSION_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
           VERSION_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d= -f2 | tr -d '\r')
-          DEBUG_NAME="${VERSION_NAME}-debug.${GITHUB_RUN_NUMBER}"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "debugName=$DEBUG_NAME" >> "$GITHUB_OUTPUT"
-          echo "本次发布版本：v$VERSION_NAME (versionCode $VERSION_CODE)，Debug 版本：$DEBUG_NAME"
+          echo "本次发布版本：v$VERSION_NAME (versionCode $VERSION_CODE)"
 
       - name: 准备发布签名
         env:
@@ -111,24 +105,48 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --console=plain
 
-      - name: 构建 Debug APK
-        env:
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDebug -PversionName="${{ steps.version.outputs.debugName }}" --console=plain
-
       - name: 整理发布产物
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          mkdir -p dist dist-debug
+          mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/TabletMusicPlayer-${TAG}-release.apk"
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          cp app/build/outputs/apk/debug/app-debug.apk "dist-debug/TabletMusicPlayer-debug.apk"
-          (cd dist-debug && sha256sum *.apk > SHA256SUMS.txt)
-          ls -lh dist dist-debug
+          ls -lh dist
+
+      # 生成 update.json：应用优先读取该清单（走 github.com 下载跳转，不消耗 GitHub API 匿名配额）
+      - name: 生成更新清单 update.json
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          NOTES="$(git log -1 --pretty=%s)"
+          export NOTES
+          python3 - <<'PY'
+          import hashlib, json, os
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"]
+          apk = f"dist/TabletMusicPlayer-{tag}-release.apk"
+          h = hashlib.sha256()
+          with open(apk, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          data = {
+              "channel": "release",
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(apk)}",
+              "sizeBytes": os.path.getsize(apk),
+              "sha256": h.hexdigest(),
+              "notes": os.environ.get("NOTES", ""),
+          }
+          with open("dist/update.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          PY
+          cat dist/update.json
 
       - name: 提交版本号并打标签
         env:
@@ -160,31 +178,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/*.apk
+            dist/update.json
             dist/SHA256SUMS.txt
-
-      # Debug 渠道：每次都更新同一个滚动预发布（tag = debug-latest），应用内 Debug 渠道从这里取包
-      - name: 移动 debug-latest 标签
-        run: |
-          set -euo pipefail
-          git tag -f debug-latest
-          git push -f origin refs/tags/debug-latest
-
-      - name: 发布 Debug 测试版（滚动预发布）
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: debug-latest
-          name: 开发测试版（Debug）
-          body: |
-            VERSION: ${{ steps.version.outputs.debugName }}
-
-            > 由 master 分支每次推送自动构建的 Debug 安装包，功能最新但可能不稳定。
-            > 版本号：${{ steps.version.outputs.debugName }}
-            > 提交：${{ github.sha }}
-            > 构建号：${{ github.run_number }}
-          prerelease: true
-          make_latest: 'false'
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            dist-debug/TabletMusicPlayer-debug.apk
-            dist-debug/SHA256SUMS.txt

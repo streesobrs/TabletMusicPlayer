@@ -2,6 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/streesobrs/TabletMusicPlayer?label=release)](https://github.com/streesobrs/TabletMusicPlayer/releases/latest)
 [![Release Workflow](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/release.yml/badge.svg)](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/release.yml)
+[![Debug Workflow](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/debug.yml/badge.svg)](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/debug.yml)
 [![CI](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/ci.yml)
 
 为平板打造的本地音乐播放器，使用 **Jetpack Compose + Material 3 + Media3** 编写。界面自适应平板与手机，播放本地音频文件；除检查更新外不访问网络。
@@ -84,35 +85,52 @@ VERSION_CODE=1
 ./gradlew printVersion                    # 查看当前版本
 ```
 
-> 推送到 `master` 后由 GitHub Actions 自动完成版本递增与发布，一般不需要手动执行 `bumpVersion`。
+> 版本号的自动递增只发生在手动发布正式版时；日常推送到 `master` 只会构建 Debug 测试版，一般不需要手动执行 `bumpVersion`。
 
 ## 自动打包与发布（GitHub Actions）
 
-### `release.yml`：推送到 master 即自动发版
+日常提交和正式发版是分开的：
 
-每次推送到 `master` 分支（或合并 PR 后）自动执行：
+| 触发方式 | 工作流 | 做什么 |
+|---|---|---|
+| 推送到 `master`（日常） | `debug.yml` | 跑单测 + 构建 Debug 测试包，刷新滚动预发布 `debug-latest`；**不改版本号、不发正式版** |
+| 手动触发 Release（真的要发新版时） | `release.yml` | 递增版本号 + 构建 Release 正式包 + 打 tag + 发 GitHub Release |
+| PR / 推送非 `master` 分支 | `ci.yml` | 跑单测 + 构建 Debug APK 作为 Actions Artifact，仅作校验 |
+
+### `debug.yml`：推送 master 只发 Debug 测试版
+
+每次推送到 `master`（或手动触发）自动执行：
+
+1. 读取 `version.properties` 里的 `VERSION_NAME`，拼出测试版版本号 `X.Y.Z-debug.<GITHUB_RUN_NUMBER>`（同一工作流内序号单调递增）
+2. 运行单元测试 `:app:testDebugUnitTest`
+3. 构建 Debug APK（与正式版共用同一签名证书）
+4. 生成 `update.json`（`channel: debug`）、`TabletMusicPlayer-debug.apk`、`SHA256SUMS.txt`
+5. 强制移动标签 `debug-latest`，更新同名滚动预发布（prerelease，不占 Latest），作为应用内 **Debug 测试版渠道** 的更新源
+
+提交信息带 `[skip ci]` / `[skip debug]` 时跳过（所以 Release 工作流提交的版本号 commit 不会触发它）。
+
+### `release.yml`：只有手动触发才发正式版
+
+在 GitHub 仓库页面 **Actions → Release → Run workflow**，选择递增方式后执行：
 
 1. 运行单元测试 `:app:testDebugUnitTest`
 2. 确定版本号：
    - 当前 `VERSION_NAME` 对应的 tag（如 `v0.0.1`）**尚不存在** → 直接发布当前版本（首次发版即 **v0.0.1 / versionCode 1**）
    - tag **已存在** → 自动 patch +1（`0.0.2`、`0.0.3`…）并将 `VERSION_CODE` +1
+   - 也可用输入参数手动指定：
+     - `auto`（默认）：同上面的规则
+     - `patch` / `minor` / `major`：按对应粒度递增后再发布
+     - `none`：保持当前版本号，仅重新打包并更新该 tag 的 Release
 3. 构建开启 R8 混淆的 Release APK
-4. 构建 Debug APK：`versionName` 为 `X.Y.Z-debug.<GITHUB_RUN_NUMBER>`，与正式版共用同一签名证书
-5. 提交 `version.properties`（提交信息 `chore(release): vX.Y.Z [skip ci]`）并创建并推送 tag `vX.Y.Z`
-6. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk` 与 `SHA256SUMS.txt`，自动生成 Release Notes，并自动将本次版本推送给已安装旧版本的用户作为应用内更新源
-7. 移动标签 `debug-latest` 并更新同名滚动预发布（prerelease），上传 `TabletMusicPlayer-debug.apk`，作为应用内 **Debug 测试版渠道** 的更新源
-
-也可以手动发版：在 GitHub 仓库页面 **Actions → Release → Run workflow**，选择递增方式：
-
-- `auto`（默认）：同上面的自动规则
-- `patch` / `minor` / `major`：按对应粒度递增后再发布
-- `none`：保持当前版本号，仅重新打包并更新该 tag 的 Release
+4. 生成 `update.json`（`channel: release`）与 `SHA256SUMS.txt`
+5. 提交 `version.properties`（提交信息 `chore(release): vX.Y.Z [skip ci]`，不会触发 Debug 构建）并创建并推送 tag `vX.Y.Z`
+6. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk`、`update.json` 与 `SHA256SUMS.txt`，自动生成 Release Notes，并自动将本次版本推送给正式版渠道的用户作为应用内更新源
 
 其他规则：
 
-- 提交信息包含 `[skip ci]` 或 `[skip release]` 时不会触发自动发版（版本号提交自身即带 `[skip ci]`，不会循环触发）
+- 提交信息包含 `[skip ci]` / `[skip release]` 时不会触发任何工作流（版本号提交自身即带 `[skip ci]`，不会循环触发）
 - 工作流权限为 `contents: write`，使用内置 `GITHUB_TOKEN` 推送提交与 tag；如果 `master` 开启了分支保护，需要允许 GitHub Actions 推送，或改为在后台手动合并版本号提交
-- 自动发版后，本地仓库会落后于远端一个版本号提交，继续开发前先执行 `git pull --rebase`
+- 发版后，本地仓库会落后于远端一个版本号提交，继续开发前先执行 `git pull --rebase`
 - 标签格式为 `vX.Y.Z`，与 `version.properties` 中的 `VERSION_NAME` 一一对应
 - **草稿（draft）和预发布（prerelease）Release 不会推送给正式版渠道**；正式版检查的是最新正式 Release，只有把设置里的更新渠道切到 Debug 测试版时才会读取滚动预发布 `debug-latest`
 
@@ -124,10 +142,10 @@ VERSION_CODE=1
 
 实现位于 `app/src/main/java/com/streesobrs/tabletmusicplayer/update/`，交互界面在 `ui/components/UpdateDialog.kt`：
 
-1. **检查更新**：启动应用时静默请求 GitHub API；或在「设置 → 检查更新」手动触发。读取版本号与 `.apk` 资产地址，用 `compareVersions()` 与当前版本比较
+1. **检查更新**：启动应用时静默检查；或在「设置 → 检查更新」手动触发。优先读取 Release 附件中的 `update.json`，读取失败再回退 GitHub API。拿到版本号与 `.apk` 地址后，用 `compareVersions()` 与当前版本比较
    - **更新渠道**（「设置 → 更新渠道」可切换，选择会持久化）：
-     - **正式版 Release**（默认）：请求 `releases/latest` 取 tag `vX.Y.Z`，下载 `TabletMusicPlayer-vX.Y.Z-release.apk`
-     - **测试版 Debug**：请求 `releases/tags/debug-latest`，从预发布正文的 `VERSION:` 行读取 `X.Y.Z-debug.N`，下载 `TabletMusicPlayer-debug.apk`
+     - **正式版 Release**（默认）：读取 `releases/latest/download/update.json`，对应 tag `vX.Y.Z` 与 `TabletMusicPlayer-vX.Y.Z-release.apk`
+     - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-debug.apk`
    - 版本比较支持预发布后缀：正式版 > 同主版本测试版（`0.0.1` > `0.0.1-debug.12`），测试版之间按构建号数值比较；在正式版上切到 Debug 渠道会直接提示同主版本的测试版，切回 Release 则会提示装回正式版
 2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
 3. **下载**：在应用内把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，对话框实时显示进度与已下载大小，可取消；下载完成后用 `PackageManager.getPackageArchiveInfo()` 校验确实是本应用的合法 APK
@@ -139,7 +157,7 @@ VERSION_CODE=1
 - **签名必须一致**：从应用内更新覆盖安装要求新旧 APK 使用同一签名证书。仓库内置的 `signing/tabletmusicplayer-release.jks` 正是为此准备（无需任何配置即可让各版本签名一致）。如果改用 Secrets 中的私有证书，已经在用默认证书的用户需要**卸载重装一次**，之后固定使用私有证书
 - **Debug 包同样使用内置证书**：CI 每次运行生成的默认 debug 证书都是随机的，无法覆盖安装；因此 `debug` 构建类型也指向同一签名配置。这样正式版与测试版同包名同签名，在设置页切换渠道后可以直接互相覆盖安装。此前用本地默认 debug 证书装过的旧包需卸载一次
 - 仓库名或用户名变更时，需同步修改 `UpdateManager.kt` 中的 `REPOSITORY` 常量
-- 未登录的 GitHub API 每个 IP 每小时限 60 次请求；超限会提示「GitHub 访问受限，请稍后再试」，不影响播放
+- **检查更新优先读取 Release 附件中的 `update.json`**（`releases/latest/download/update.json` 与 `releases/download/debug-latest/update.json`），走 `github.com` 下载跳转（CDN），不消耗 GitHub API 的匿名配额；只有清单不存在（旧版本 Release）时才回退 API。这样开着加速器 / 代理（共享出口 IP 容易把 API 60 次/小时限流打满）也能正常检查更新
 - 启动时的静默检查最多弹一次更新提示，点「稍后」后可在设置页再次打开；应用不申请忽略电量优化等额外权限
 
 ## 发布签名
@@ -214,8 +232,9 @@ app/src/main/java/com/streesobrs/tabletmusicplayer/
 ```
 
 ```
-.github/workflows/ci.yml       # PR 校验：单测 + Debug APK
-.github/workflows/release.yml  # master 自动发版：递增版本 + Release APK + GitHub Release
+.github/workflows/ci.yml       # PR / 非 master 校验：单测 + Debug APK Artifact
+.github/workflows/debug.yml    # 推送 master 自动构建：单测 + Debug 测试包 + 更新 debug-latest 预发布
+.github/workflows/release.yml  # 手动触发正式发版：递增版本 + Release APK + GitHub Release
 signing/tabletmusicplayer-release.jks  # 默认发布证书（公开，保证自更新签名一致）
 version.properties             # 版本号唯一来源
 ```

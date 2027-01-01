@@ -337,18 +337,62 @@ class UpdateManager(context: Context) {
         appContext.startActivity(intent)
     }.isSuccess
 
-    private fun fetchLatestForChannel(channel: UpdateChannel): UpdateInfo? =
-        when (channel) {
-            UpdateChannel.RELEASE -> fetchRelease(LATEST_RELEASE_API, channel)
-            UpdateChannel.DEBUG -> fetchRelease(DEBUG_LATEST_API, channel)
+    private fun fetchLatestForChannel(channel: UpdateChannel): UpdateInfo? {
+        // 优先读取 Release 附件里的 update.json：
+        // 走 github.com 的下载跳转（CDN），不消耗 GitHub API 的匿名 60 次/小时配额，
+        // 避免开着加速器 / 代理共享出口 IP 时被 API 限流（403）。
+        try {
+            val info = fetchManifest(channel)
+            if (info != null) return info
+        } catch (_: Exception) {
+            // 清单不可用时回退 GitHub API（例如旧版本 Release 尚未附带 update.json）
         }
+        return fetchRelease(apiUrlFor(channel), channel)
+    }
+
+    private fun apiUrlFor(channel: UpdateChannel): String =
+        if (channel == UpdateChannel.RELEASE) LATEST_RELEASE_API else DEBUG_LATEST_API
+
+    /** 读取 CI 随安装包一起上传的更新清单 update.json。 */
+    private fun fetchManifest(channel: UpdateChannel): UpdateInfo? {
+        val url = if (channel == UpdateChannel.RELEASE) RELEASE_MANIFEST_URL else DEBUG_MANIFEST_URL
+        val conn = openConnection(url, acceptJson = false)
+        try {
+            val code = conn.responseCode
+            if (code == 404) return null
+            if (code !in 200..299) throw IOException("获取更新清单失败（HTTP $code）")
+
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val declaredChannel = json.optString("channel")
+            if (declaredChannel.isNotBlank() && declaredChannel != channel.storageValue) return null
+
+            val versionName = json.optString("versionName").trim().removePrefix("v").removePrefix("V")
+            if (versionName.isBlank()) return null
+            val apkUrl = json.optString("apkUrl").trim()
+            if (!apkUrl.startsWith("$GITHUB_WEB/")) return null
+
+            return UpdateInfo(
+                versionName = versionName,
+                releaseNotes = json.optString("notes").trim(),
+                downloadUrl = apkUrl,
+                releaseUrl = "$GITHUB_WEB/releases",
+                sizeBytes = json.optLong("sizeBytes"),
+                publishedAt = json.optString("publishedAt"),
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     private fun fetchRelease(apiUrl: String, channel: UpdateChannel): UpdateInfo? {
         val conn = openConnection(apiUrl, acceptJson = true)
         try {
             val code = conn.responseCode
             if (code == 404) return null
-            if (code == 403 || code == 429) throw IOException("GitHub 访问受限，请稍后再试")
+            if (code == 403 || code == 429) {
+                throw IOException("GitHub 接口访问受限（加速器/代理共享 IP 易触发限流），请关闭加速器后重试")
+            }
             if (code !in 200..299) throw IOException("服务器返回 HTTP $code")
 
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -511,11 +555,16 @@ class UpdateManager(context: Context) {
     companion object {
         /** 与 GitHub 仓库保持一致；仓库改名后需同步修改这里。 */
         private const val REPOSITORY = "streesobrs/TabletMusicPlayer"
+        private const val GITHUB_WEB = "https://github.com/$REPOSITORY"
         private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPOSITORY/releases/latest"
 
         /** Debug 渠道对应的滚动预发布标签，由 release 工作流每次构建自动更新。 */
         private const val DEBUG_LATEST_TAG = "debug-latest"
         private const val DEBUG_LATEST_API = "https://api.github.com/repos/$REPOSITORY/releases/tags/$DEBUG_LATEST_TAG"
+
+        /** 不经过 API 的更新清单地址：正式版用 releases/latest/download 固定地址，测试版用滚动标签。 */
+        private const val RELEASE_MANIFEST_URL = "$GITHUB_WEB/releases/latest/download/update.json"
+        private const val DEBUG_MANIFEST_URL = "$GITHUB_WEB/releases/download/$DEBUG_LATEST_TAG/update.json"
         /** Debug 预发布正文中标记版本号的行前缀。 */
         private const val DEBUG_VERSION_PREFIX = "VERSION:"
         /** 测试版 versionName 的后缀，如 0.0.1-debug.12。 */
