@@ -22,11 +22,20 @@ val appVersionName: String = versionOverride("versionName") ?: versionProps.getP
 val appVersionCode: Int = (versionOverride("versionCode") ?: versionProps.getProperty("VERSION_CODE"))?.toIntOrNull() ?: 1
 
 // ---------------------------------------------------------------------------
-// 发布签名：CI 中从 Secrets 解码 keystore 并通过环境变量传入；本地未配置时回退到 debug 证书，
-// 保证 release 包始终可以直接安装体验（正式上架 / 长期分发请配置自己的 keystore）。
+// 发布签名：优先级从高到低
+// 1. CI Secrets / 环境变量提供的私有 keystore（SIGNING_KEYSTORE_PATH + 密码环境变量）
+// 2. 仓库内置默认发布证书 signing/tabletmusicplayer-release.jks（密码见 README，保证每次自动打包签名一致，
+//    否则不同机器 / 不同 CI 运行生成的 debug 证书不同，应用内更新会因签名不一致而无法覆盖安装）
+// 3. 以上都没有时回退 debug 证书
 // ---------------------------------------------------------------------------
-val releaseKeystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-val hasReleaseKeystore: Boolean = releaseKeystorePath != null && file(releaseKeystorePath).exists()
+val providedKeystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val providedKeystore: File? = providedKeystorePath?.let { file(it) }?.takeIf { it.exists() }
+val bundledKeystore: File = rootProject.file("signing/tabletmusicplayer-release.jks")
+val releaseKeystore: File? = providedKeystore ?: bundledKeystore.takeIf { it.exists() }
+
+// 仓库内置默认证书的固定凭据（与 signing/tabletmusicplayer-release.jks 对应）
+val bundledStorePassword = "tabletmusicplayer"
+val bundledKeyAlias = "tabletmusicplayer"
 
 android {
     namespace = "com.streesobrs.tabletmusicplayer"
@@ -46,13 +55,22 @@ android {
 
     signingConfigs {
         create("release") {
-            if (hasReleaseKeystore) {
-                storeFile = file(releaseKeystorePath!!)
-                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
-                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
-                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
-            } else {
-                initWith(getByName("debug"))
+            when {
+                releaseKeystore == null -> {
+                    initWith(getByName("debug"))
+                }
+                providedKeystore != null -> {
+                    storeFile = providedKeystore
+                    storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                    keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                    keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+                }
+                else -> {
+                    storeFile = bundledKeystore
+                    storePassword = bundledStorePassword
+                    keyAlias = bundledKeyAlias
+                    keyPassword = bundledStorePassword
+                }
             }
         }
     }

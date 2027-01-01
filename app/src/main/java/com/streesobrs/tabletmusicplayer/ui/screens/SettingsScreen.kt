@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,30 +30,43 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.streesobrs.tabletmusicplayer.update.UpdateStatus
+import com.streesobrs.tabletmusicplayer.update.UpdateUiState
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     songsCount: Int,
     albumsCount: Int,
     isLoading: Boolean,
+    versionName: String,
+    updateState: UpdateUiState,
     onRescan: () -> Unit,
     onClearRecent: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val versionName = remember {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "2.0.0"
+    val updateSubtitle = when (val status = updateState.status) {
+        UpdateStatus.Idle -> "当前版本 v$versionName，点击检查新版本"
+        UpdateStatus.Checking -> "正在检查更新…"
+        UpdateStatus.UpToDate -> "当前已是最新版本 v$versionName"
+        is UpdateStatus.Available -> "发现新版本 v${status.info.versionName}，点击查看"
+        is UpdateStatus.Downloading -> "正在下载新版本 ${(status.progress * 100f).roundToInt()}%"
+        is UpdateStatus.Downloaded -> "新版本 v${status.info.versionName} 已下载，点击安装"
+        is UpdateStatus.NeedsPermission -> "新版本 v${status.info.versionName} 待安装，需允许安装未知应用"
+        is UpdateStatus.Failed -> "上次检查失败：${status.message}，点击重试"
     }
+    val updateBusy = updateState.status is UpdateStatus.Checking ||
+        updateState.status is UpdateStatus.Downloading
+    val hasUpdate = updateState.status is UpdateStatus.Available ||
+        updateState.status is UpdateStatus.Downloaded ||
+        updateState.status is UpdateStatus.NeedsPermission
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -114,15 +128,43 @@ fun SettingsScreen(
             SectionLabel("关于")
             SettingGroup {
                 SettingRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "检查更新",
+                    subtitle = updateSubtitle,
+                    onClick = { if (!updateBusy) onCheckUpdate() },
+                    trailing = when {
+                        updateBusy -> {
+                            { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
+                        }
+                        hasUpdate -> {
+                            {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                ) {
+                                    Text(
+                                        text = "新版本",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                        else -> null
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                SettingRow(
                     icon = Icons.Rounded.Info,
                     title = "Tablet Music Player",
-                    subtitle = "版本 $versionName · 为平板打造的本地音乐播放器\nJetpack Compose · Material 3 · Media3",
+                    subtitle = "版本 v$versionName · 为平板打造的本地音乐播放器\nJetpack Compose · Material 3 · Media3",
                 )
             }
         }
         item {
             Text(
-                text = "本地播放 · 无需联网 · 所有数据仅保存在本机",
+                text = "本地播放 · 仅检查更新时访问网络 · 所有数据仅保存在本机",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp),

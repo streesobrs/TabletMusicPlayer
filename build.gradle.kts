@@ -58,7 +58,8 @@ tasks.register("bumpVersion") {
         versionFile.asFile.writeText(
             buildString {
                 appendLine("# 应用版本号唯一来源：本地构建与 GitHub Actions 共用")
-                appendLine("# VERSION_NAME 使用语义化版本 MAJOR.MINOR.PATCH；VERSION_CODE 必须为正整数且每次发版自增")
+                appendLine("# 遵循 Android 官方版本规范：VERSION_CODE 为正整数且每次发版必须递增（用于安装包升级判断）")
+                appendLine("# VERSION_NAME 为展示给用户的版本名，采用语义化版本 MAJOR.MINOR.PATCH（当前 0.0.1）")
                 appendLine("VERSION_NAME=$newName")
                 appendLine("VERSION_CODE=$newCode")
             }

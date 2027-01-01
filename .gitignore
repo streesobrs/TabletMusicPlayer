@@ -14,10 +14,12 @@ local.properties
 .DS_Store
 .trae/
 
-# ---- 本地签名与密钥（绝对不要提交）----
+# ---- 本地签名与密钥（不要提交）----
 keystore.properties
 *.jks
 *.keystore
+# 例外：仓库内置的默认发布证书，用于保证 CI 自动打包与自更新的签名一致（公开证书，仅适合个人侧载分发）
+!signing/tabletmusicplayer-release.jks
 
 # ---- 打包输出 ----
 *.apk

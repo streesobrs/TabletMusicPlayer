@@ -50,6 +50,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streesobrs.tabletmusicplayer.data.AlbumGroup
 import com.streesobrs.tabletmusicplayer.data.ArtistGroup
@@ -75,6 +79,7 @@ import com.streesobrs.tabletmusicplayer.data.Playlist
 import com.streesobrs.tabletmusicplayer.data.model.Music
 import com.streesobrs.tabletmusicplayer.playback.PlayerManager
 import com.streesobrs.tabletmusicplayer.ui.components.MiniPlayer
+import com.streesobrs.tabletmusicplayer.ui.components.UpdateDialog
 import com.streesobrs.tabletmusicplayer.ui.components.shareSong
 import com.streesobrs.tabletmusicplayer.ui.screens.AlbumDetailScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.AlbumsScreen
@@ -87,6 +92,8 @@ import com.streesobrs.tabletmusicplayer.ui.screens.PlaylistsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.SettingsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.SongsScreen
 import com.streesobrs.tabletmusicplayer.ui.theme.gradientFor
+import com.streesobrs.tabletmusicplayer.update.UpdateManager
+import com.streesobrs.tabletmusicplayer.update.UpdateStatus
 import kotlinx.coroutines.launch
 
 enum class Section(val label: String, val icon: ImageVector) {
@@ -110,6 +117,7 @@ sealed interface Detail {
 fun TabletMusicApp(
     repository: MusicRepository,
     playerManager: PlayerManager,
+    updateManager: UpdateManager,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
 ) {
@@ -122,6 +130,7 @@ fun TabletMusicApp(
     val albums by repository.albums.collectAsStateWithLifecycle()
     val artists by repository.artists.collectAsStateWithLifecycle()
     val playerState by playerManager.state.collectAsStateWithLifecycle()
+    val updateState by updateManager.state.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -131,6 +140,25 @@ fun TabletMusicApp(
         playerManager.messages.collect { message ->
             launch { snackbarHostState.showSnackbar(message) }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        updateManager.messages.collect { message ->
+            launch { snackbarHostState.showSnackbar(message) }
+        }
+    }
+
+    // 启动时静默检查一次更新；发现新版本才会弹出更新对话框
+    LaunchedEffect(Unit) { updateManager.checkForUpdates(manual = false) }
+
+    // 从「安装未知应用」授权页返回时，若已授权则自动继续安装
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) updateManager.onAppResume()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var section by rememberSaveable { mutableStateOf(Section.HOME) }
@@ -164,6 +192,17 @@ fun TabletMusicApp(
     }
 
     val askAddToPlaylist: (Music) -> Unit = { song -> songForPlaylist = song }
+
+    // 应用内更新弹窗（检查到新版本 / 下载进度 / 安装引导），在权限引导页也可见
+    UpdateDialog(
+        state = updateState,
+        currentVersion = updateManager.currentVersionName,
+        onDismiss = { updateManager.dismissDialog() },
+        onDownload = { updateManager.downloadUpdate() },
+        onCancelDownload = { updateManager.cancelDownload() },
+        onInstall = { updateManager.installDownloadedUpdate() },
+        onOpenPermissionSettings = { updateManager.openInstallPermissionSettings() },
+    )
 
     if (!hasPermission) {
         PermissionScreen(onRequestPermission = onRequestPermission)
@@ -399,8 +438,18 @@ fun TabletMusicApp(
                                         songsCount = songs.size,
                                         albumsCount = albums.size,
                                         isLoading = isLoading,
+                                        versionName = updateManager.currentVersionName,
+                                        updateState = updateState,
                                         onRescan = { repository.refresh() },
                                         onClearRecent = { repository.clearRecent() },
+                                        onCheckUpdate = {
+                                            when (updateState.status) {
+                                                is UpdateStatus.Available,
+                                                is UpdateStatus.Downloaded,
+                                                is UpdateStatus.NeedsPermission -> updateManager.showDialog()
+                                                else -> updateManager.checkForUpdates(manual = true)
+                                            }
+                                        },
                                         onMessage = { toast(it) },
                                     )
                                 }

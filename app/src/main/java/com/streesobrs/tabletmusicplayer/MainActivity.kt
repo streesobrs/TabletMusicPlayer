@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
     private val app: TabletMusicApp get() = application as TabletMusicApp
     private val repository get() = app.repository
     private val playerManager get() = app.playerManager
+    private val updateManager get() = app.updateManager
 
     private var permissionGranted by mutableStateOf(false)
 
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
                 TabletMusicApp(
                     repository = repository,
                     playerManager = playerManager,
+                    updateManager = updateManager,
                     hasPermission = permissionGranted,
                     onRequestPermission = { requestPermissions() },
                 )

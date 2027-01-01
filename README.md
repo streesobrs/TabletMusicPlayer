@@ -4,7 +4,7 @@
 [![Release Workflow](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/release.yml/badge.svg)](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/release.yml)
 [![CI](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/ci.yml/badge.svg)](https://github.com/streesobrs/TabletMusicPlayer/actions/workflows/ci.yml)
 
-为平板打造的本地音乐播放器，使用 **Jetpack Compose + Material 3 + Media3** 编写。界面自适应平板与手机，播放本地音频文件，不依赖网络。
+为平板打造的本地音乐播放器，使用 **Jetpack Compose + Material 3 + Media3** 编写。界面自适应平板与手机，播放本地音频文件；除检查更新外不访问网络。
 
 ## 功能
 
@@ -14,7 +14,8 @@
 - **浏览与整理**：歌曲搜索与 5 种排序、专辑网格与详情、歌手列表与详情、我的收藏、最近播放、自建歌单（新建 / 重命名 / 删除 / 移除歌曲）
 - **自适应布局**：宽度 ≥ 600dp 使用左侧 `NavigationRail`，窄屏使用底部 `NavigationBar`；底部常驻迷你播放条
 - **深色模式**：Material 3 明暗两套配色，跟随系统深浅色自动切换
-- **本地持久化**：收藏、最近播放、自建歌单保存在 SharedPreferences（JSON），不申请存储以外权限
+- **应用内更新**：启动时静默检查 GitHub Releases，发现新版本弹窗展示更新日志，应用内下载 APK 并调起系统安装（需允许一次「安装未知应用」），也可在「设置 → 检查更新」手动检查
+- **本地持久化**：收藏、最近播放、自建歌单保存在 SharedPreferences（JSON）
 
 ## 下载安装
 
@@ -22,6 +23,7 @@
 
 - 最低系统版本：Android 10（API 29）
 - 首次启动会请求「读取本地音乐」权限（Android 13+ 为 `READ_MEDIA_AUDIO`）与通知权限（Android 13+，用于通知栏播放控制）
+- 从 v0.0.1 起，安装过一次后即可在应用内「设置 → 检查更新」直接下载并安装后续版本
 
 ## 技术栈
 
@@ -30,6 +32,7 @@
 | 语言 | Kotlin 2.0.21 |
 | UI | Jetpack Compose（BOM 2024.12.01）+ Material 3 |
 | 播放 | AndroidX Media3 1.4.1（`ExoPlayer` + `MediaSessionService`） |
+| 更新 | GitHub Releases API（`HttpURLConnection` + `org.json`）+ FileProvider 调起系统安装 |
 | 构建 | AGP 8.13.0、Gradle 8.13、JDK 17 |
 | SDK | `compileSdk = 36`、`targetSdk = 36`、`minSdk = 29` |
 
@@ -55,27 +58,29 @@
   org.gradle.java.home=C:/Program Files/Java/jdk-17
   ```
 
-- Release 包默认开启 `isMinifyEnabled` 与 `isShrinkResources`。未配置正式 keystore 时会**回退使用 debug 证书签名**，生成的 Release 包可以直接安装体验（体积约 5 MB，Debug 包约 68 MB）；正式分发请按下方「发布签名」配置自己的 keystore。
+- Release 包默认开启 `isMinifyEnabled` 与 `isShrinkResources`（约 5 MB，Debug 包约 68 MB）。
+- Release 包优先使用环境变量 / Secrets 提供的私有签名证书；未配置时使用仓库内置的默认发布证书 `signing/tabletmusicplayer-release.jks`（详见「发布签名」）。
 
 ## 版本号管理
 
-版本号的唯一来源是仓库根目录的 `version.properties`：
+版本号的唯一来源是仓库根目录的 `version.properties`，遵循 **Android 官方版本规范**：
 
 ```properties
-VERSION_NAME=2.0.0
-VERSION_CODE=2
+VERSION_NAME=0.0.1
+VERSION_CODE=1
 ```
 
-- `VERSION_NAME` 遵循语义化版本 `MAJOR.MINOR.PATCH`
-- `VERSION_CODE` 每次发版自增 1，保证覆盖安装时能升级
-- `app/build.gradle.kts` 直接读取它；临时覆盖可用 `-PversionName=... -PversionCode=...` 或同名环境变量
+- `VERSION_CODE`：正整数，作为内部版本号用于安装包升级判断，**每次发版必须比上一版大**（每次递增 1）
+- `VERSION_NAME`：展示给用户的版本名，采用语义化版本 `MAJOR.MINOR.PATCH`；当前 `0.0.1` 表示早期开发版本，`1.0.0` 起表示正式版
+- `app/build.gradle.kts` 同时读取两者写入 `defaultConfig`；临时覆盖可用 `-PversionName=... -PversionCode=...` 或同名环境变量
+- 应用内更新通过比较 `VERSION_NAME`（解析 `vX.Y.Z` 的 tag）判断是否有新版本，因此 **tag、VERSION_NAME、VERSION_CODE 三者必须同步递增**，`bumpVersion` 与发布流程已保证这一点
 
-本地手动递增版本号（会同时更新 `VERSION_NAME` 与 `VERSION_CODE`）：
+本地手动递增版本号（同时更新 `VERSION_NAME` 与 `VERSION_CODE`）：
 
 ```bash
-./gradlew bumpVersion                     # 默认 patch：2.0.0 -> 2.0.1
-./gradlew bumpVersion -PbumpPart=minor    # 2.0.0 -> 2.1.0
-./gradlew bumpVersion -PbumpPart=major    # 2.0.0 -> 3.0.0
+./gradlew bumpVersion                     # 默认 patch：0.0.1 -> 0.0.2
+./gradlew bumpVersion -PbumpPart=minor    # 0.0.1 -> 0.1.0
+./gradlew bumpVersion -PbumpPart=major    # 0.0.1 -> 1.0.0
 ./gradlew printVersion                    # 查看当前版本
 ```
 
@@ -88,14 +93,17 @@ VERSION_CODE=2
 每次推送到 `master` 分支（或合并 PR 后）自动执行：
 
 1. 运行单元测试 `:app:testDebugUnitTest`
-2. 调用 `./gradlew bumpVersion -PbumpPart=patch` 自增版本（patch +1，versionCode +1）
+2. 确定版本号：
+   - 当前 `VERSION_NAME` 对应的 tag（如 `v0.0.1`）**尚不存在** → 直接发布当前版本（首次发版即 **v0.0.1 / versionCode 1**）
+   - tag **已存在** → 自动 patch +1（`0.0.2`、`0.0.3`…）并将 `VERSION_CODE` +1
 3. 构建开启 R8 混淆的 Release APK
 4. 提交 `version.properties`（提交信息 `chore(release): vX.Y.Z [skip ci]`）并创建并推送 tag `vX.Y.Z`
-5. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk` 与 `SHA256SUMS.txt`，自动生成 Release Notes
+5. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk` 与 `SHA256SUMS.txt`，自动生成 Release Notes，并自动将本次版本推送给已安装旧版本的用户作为应用内更新源
 
 也可以手动发版：在 GitHub 仓库页面 **Actions → Release → Run workflow**，选择递增方式：
 
-- `patch`（默认）/ `minor` / `major`：按对应粒度递增后再发布
+- `auto`（默认）：同上面的自动规则
+- `patch` / `minor` / `major`：按对应粒度递增后再发布
 - `none`：保持当前版本号，仅重新打包并更新该 tag 的 Release
 
 其他规则：
@@ -104,14 +112,47 @@ VERSION_CODE=2
 - 工作流权限为 `contents: write`，使用内置 `GITHUB_TOKEN` 推送提交与 tag；如果 `master` 开启了分支保护，需要允许 GitHub Actions 推送，或改为在后台手动合并版本号提交
 - 自动发版后，本地仓库会落后于远端一个版本号提交，继续开发前先执行 `git pull --rebase`
 - 标签格式为 `vX.Y.Z`，与 `version.properties` 中的 `VERSION_NAME` 一一对应
+- **草稿（draft）和预发布（prerelease）Release 不会推送给用户**；应用内检查的是最新正式 Release
 
 ### `ci.yml`：PR / 非主分支校验
 
 在 PR 或非 `master` 分支推送时：运行单元测试 + 构建 Debug APK，并将 `app-debug.apk` 作为 Actions Artifact 上传（保留 14 天），供下载安装验证。不会改动版本号，也不会发布 Release。
 
-### 发布签名（可选但推荐）
+## 应用内自动更新
 
-不配置也能自动发版（Release 包会用 debug 证书签名，可直接安装）。如果想使用自己的签名证书，在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中添加以下 Repository secrets：
+实现位于 `app/src/main/java/com/streesobrs/tabletmusicplayer/update/`，交互界面在 `ui/components/UpdateDialog.kt`：
+
+1. **检查更新**：启动应用时静默请求 `https://api.github.com/repos/streesobrs/TabletMusicPlayer/releases/latest`；或在「设置 → 检查更新」手动触发。读取 `tag_name`（如 `v0.0.2`）与 `.apk` 资产地址，用 `compareVersions()` 与当前版本比较
+2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
+3. **下载**：在应用内把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，对话框实时显示进度与已下载大小，可取消；下载完成后用 `PackageManager.getPackageArchiveInfo()` 校验确实是本应用的合法 APK
+4. **安装**：通过 `FileProvider`（authority `${applicationId}.fileprovider`）把安装包交给系统安装程序。首次安装会跳转系统「安装未知应用」授权页，授权返回后自动继续安装；已授权时直接弹出系统安装确认
+5. **新版本生效**：系统覆盖安装后保留所有本地数据（收藏、歌单、最近播放）；升级后的应用继续按同样流程检查下一版本
+
+注意事项：
+
+- **签名必须一致**：从应用内更新覆盖安装要求新旧 APK 使用同一签名证书。仓库内置的 `signing/tabletmusicplayer-release.jks` 正是为此准备（无需任何配置即可让各版本签名一致）。如果改用 Secrets 中的私有证书，已经在用默认证书的用户需要**卸载重装一次**，之后固定使用私有证书
+- 仓库名或用户名变更时，需同步修改 `UpdateManager.kt` 中的 `REPOSITORY` 常量
+- 未登录的 GitHub API 每个 IP 每小时限 60 次请求；超限会提示「GitHub 访问受限，请稍后再试」，不影响播放
+- 启动时的静默检查最多弹一次更新提示，点「稍后」后可在设置页再次打开；应用不申请忽略电量优化等额外权限
+
+## 发布签名
+
+### 默认行为（零配置）
+
+仓库内置了一个公开的默认发布证书：
+
+| 项 | 值 |
+| --- | --- |
+| 文件 | `signing/tabletmusicplayer-release.jks`（PKCS12） |
+| 别名 / 密码 | `tabletmusicplayer` / `tabletmusicplayer` |
+| 证书主题 | `CN=TabletMusicPlayer, O=TabletMusicPlayer, C=CN` |
+
+- 本地 `./gradlew :app:assembleRelease` 与 CI 自动发版都会优先使用它，保证所有发布包签名一致、应用内更新可覆盖安装
+- 它是**公开证书**（仓库内所有人可见），仅适合个人/侧载分发；不要在应用商店或对安全性有要求的场景使用
+
+### 使用自己的私有证书（可选，推荐）
+
+如果不想使用仓库内置证书，在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加以下 Repository secrets，之后工作流的签名会自动切换为你的证书：
 
 | Secret 名称 | 说明 |
 | --- | --- |
@@ -137,24 +178,28 @@ Windows PowerShell：
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))
 ```
 
-> `release.jks`、`*.jks`、`*.keystore`、`keystore.properties` 已加入 `.gitignore`，不会被提交。
+> `release.jks`、`*.jks`、`*.keystore`、`keystore.properties` 已加入 `.gitignore`（仅 `signing/tabletmusicplayer-release.jks` 例外被跟踪），不会被误提交。
+> 切换证书后，旧安装包无法直接覆盖升级：需要用户卸载重装一次；若想彻底回到默认证书，删除 GitHub Secrets 即可。
 
 ## 项目结构
 
 ```
 app/src/main/java/com/streesobrs/tabletmusicplayer/
 ├── MainActivity.kt            # 入口 Activity（edge-to-edge + Compose）
-├── TabletMusicApp.kt          # Application
+├── TabletMusicApp.kt          # Application（持有 Repository / PlayerManager / UpdateManager）
 ├── data/
 │   ├── MusicRepository.kt     # 扫描 MediaStore、专辑/歌手分组、收藏/最近/歌单持久化
 │   └── model/Music.kt         # 歌曲模型与分组模型
 ├── playback/
 │   ├── PlaybackService.kt     # Media3 MediaSessionService
 │   └── PlayerManager.kt       # MediaController 封装、播放状态 StateFlow、队列/随机/循环
+├── update/
+│   ├── UpdateManager.kt       # GitHub Release 检查、APK 下载校验、调起安装、状态流
+│   └── VersionUtils.kt        # 语义化版本比较（有单元测试覆盖）
 ├── ui/
 │   ├── App.kt                 # 导航结构、自适应导航栏、全局状态
 │   ├── theme/Theme.kt         # Material 3 主题与配色
-│   ├── components/            # 通用组件（封面、按钮、迷你播放条等）
+│   ├── components/            # 通用组件（封面、按钮、迷你播放条、更新弹窗等）
 │   └── screens/               # 首页 / 歌曲 / 专辑 / 歌手 / 歌单 / 设置 / 正在播放
 └── util/
     ├── MusicUtils.kt          # 时长/文件名等格式化工具
@@ -164,6 +209,7 @@ app/src/main/java/com/streesobrs/tabletmusicplayer/
 ```
 .github/workflows/ci.yml       # PR 校验：单测 + Debug APK
 .github/workflows/release.yml  # master 自动发版：递增版本 + Release APK + GitHub Release
+signing/tabletmusicplayer-release.jks  # 默认发布证书（公开，保证自更新签名一致）
 version.properties             # 版本号唯一来源
 ```
 
@@ -175,8 +221,10 @@ version.properties             # 版本号唯一来源
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 后台播放前台服务 |
 | `POST_NOTIFICATIONS`（Android 13+） | 展示通知栏播放控制 |
 | `WAKE_LOCK` | 后台/息屏播放时保持唤醒 |
+| `INTERNET` | 仅用于检查更新与下载新版本 APK（GitHub Releases） |
+| `REQUEST_INSTALL_PACKAGES` | 安装应用内下载的新版本 APK（首次需用户在系统设置中授权） |
 
-应用不联网、不上传任何数据，所有数据仅保存在本机。
+除检查更新外不联网、不上传任何数据，所有播放数据仅保存在本机。
 
 ## 后续可做
 

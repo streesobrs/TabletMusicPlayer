@@ -1,17 +1,20 @@
 name: Release
 
-# 推送到 master 时：自动递增版本号 -> 跑单测 -> 构建 Release APK -> 提交版本号并打 tag -> 创建 GitHub Release
-# 也可以在 Actions 页面手动触发 Release 并选择递增方式（patch / minor / major / none）
+# 推送到 master 时：检查版本号 -> 跑单测 -> 构建 Release APK -> 提交版本号并打 tag -> 创建 GitHub Release
+# 版本规则（auto）：当前 VERSION_NAME 对应的 tag 尚不存在时直接发布当前版本（首次发布 v0.0.1）；
+# 已存在时自动 patch +1（0.0.2、0.0.3…），同时 versionCode +1，遵循 Android 版本号规范。
+# 也可以在 Actions 页面手动触发 Release 并选择递增方式（auto / patch / minor / major / none）
 on:
   push:
     branches: [master]
   workflow_dispatch:
     inputs:
       bump:
-        description: 版本号递增方式（none 表示保持当前版本，仅重新打包发布）
+        description: 版本号递增方式（auto=tag 不存在则用当前版本，否则 patch+1；none=保持当前版本重新打包）
         type: choice
-        default: patch
+        default: auto
         options:
+          - auto
           - patch
           - minor
           - major
@@ -58,11 +61,22 @@ jobs:
       - name: 递增版本号
         id: version
         env:
-          BUMP: ${{ inputs.bump || 'patch' }}
+          BUMP: ${{ inputs.bump || 'auto' }}
         run: |
           set -euo pipefail
           chmod +x gradlew
-          if [ "$BUMP" != "none" ]; then
+          CURRENT_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
+          CURRENT_TAG="v${CURRENT_NAME}"
+          if [ "$BUMP" = "auto" ]; then
+            if git rev-parse -q --verify "refs/tags/${CURRENT_TAG}" > /dev/null; then
+              echo "标签 ${CURRENT_TAG} 已存在，自动递增 patch 版本"
+              ./gradlew bumpVersion -PbumpPart=patch --console=plain
+            else
+              echo "版本 ${CURRENT_TAG} 尚未发布，直接发布当前版本"
+            fi
+          elif [ "$BUMP" = "none" ]; then
+            echo "保持当前版本 ${CURRENT_TAG}"
+          else
             ./gradlew bumpVersion -PbumpPart="$BUMP" --console=plain
           fi
           VERSION_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
@@ -82,7 +96,7 @@ jobs:
             echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
             echo "使用仓库 Secrets 中的正式签名证书"
           else
-            echo "未配置 SIGNING_KEYSTORE_BASE64，Release 包将使用 debug 证书签名（可直接侧载安装，仅供个人使用）"
+            echo "未配置 SIGNING_KEYSTORE_BASE64，将使用仓库内置默认发布证书 signing/tabletmusicplayer-release.jks（保证各版本签名一致，应用内更新可覆盖安装）"
           fi
 
       - name: 构建 Release APK
