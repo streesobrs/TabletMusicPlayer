@@ -84,10 +84,12 @@ jobs:
           fi
           VERSION_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
           VERSION_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d= -f2 | tr -d '\r')
+          DEBUG_NAME="${VERSION_NAME}-debug.${GITHUB_RUN_NUMBER}"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "本次发布版本：v$VERSION_NAME (versionCode $VERSION_CODE)"
+          echo "debugName=$DEBUG_NAME" >> "$GITHUB_OUTPUT"
+          echo "本次发布版本：v$VERSION_NAME (versionCode $VERSION_CODE)，Debug 版本：$DEBUG_NAME"
 
       - name: 准备发布签名
         env:
@@ -109,16 +111,24 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --console=plain
 
+      - name: 构建 Debug APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleDebug -PversionName="${{ steps.version.outputs.debugName }}" --console=plain
+
       - name: 整理发布产物
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          mkdir -p dist
+          mkdir -p dist dist-debug
           cp app/build/outputs/apk/release/app-release.apk "dist/TabletMusicPlayer-${TAG}-release.apk"
-          cd dist
-          sha256sum *.apk > SHA256SUMS.txt
-          ls -lh
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          cp app/build/outputs/apk/debug/app-debug.apk "dist-debug/TabletMusicPlayer-debug.apk"
+          (cd dist-debug && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist dist-debug
 
       - name: 提交版本号并打标签
         env:
@@ -151,3 +161,30 @@ jobs:
           files: |
             dist/*.apk
             dist/SHA256SUMS.txt
+
+      # Debug 渠道：每次都更新同一个滚动预发布（tag = debug-latest），应用内 Debug 渠道从这里取包
+      - name: 移动 debug-latest 标签
+        run: |
+          set -euo pipefail
+          git tag -f debug-latest
+          git push -f origin refs/tags/debug-latest
+
+      - name: 发布 Debug 测试版（滚动预发布）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-latest
+          name: 开发测试版（Debug）
+          body: |
+            VERSION: ${{ steps.version.outputs.debugName }}
+
+            > 由 master 分支每次推送自动构建的 Debug 安装包，功能最新但可能不稳定。
+            > 版本号：${{ steps.version.outputs.debugName }}
+            > 提交：${{ github.sha }}
+            > 构建号：${{ github.run_number }}
+          prerelease: true
+          make_latest: 'false'
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            dist-debug/TabletMusicPlayer-debug.apk
+            dist-debug/SHA256SUMS.txt

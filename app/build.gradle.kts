@@ -76,6 +76,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Debug 与 Release 共用同一签名证书：
+            // 1) CI 每次生成的默认 debug 证书都不同，会导致应用内更新下载的 debug 包无法覆盖安装；
+            // 2) 正式版与测试版同包名同签名，设置页切换更新渠道后可以直接互相覆盖安装。
+            signingConfig = signingConfigs.getByName("release")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

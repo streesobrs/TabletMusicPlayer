@@ -30,6 +30,22 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** 更新渠道：Release 正式版来自 GitHub 正式 Release；Debug 测试版来自滚动预发布 debug-latest。 */
+enum class UpdateChannel(
+    val storageValue: String,
+    val label: String,
+    val shortName: String,
+    val summary: String,
+) {
+    RELEASE("release", "正式版 Release", "正式版", "只推送正式发布版本，稳定可靠"),
+    DEBUG("debug", "测试版 Debug", "测试版", "每次推送到 master 自动构建，功能最新但可能不稳定");
+
+    companion object {
+        fun fromStorage(value: String?): UpdateChannel =
+            entries.firstOrNull { it.storageValue == value } ?: RELEASE
+    }
+}
+
 /** 一次检测到的新版本信息（来自 GitHub Release）。 */
 data class UpdateInfo(
     val versionName: String,
@@ -92,6 +108,11 @@ class UpdateManager(context: Context) {
     private val _state = MutableStateFlow(UpdateUiState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _channel = MutableStateFlow(UpdateChannel.fromStorage(prefs.getString(KEY_CHANNEL, null)))
+    val channel: StateFlow<UpdateChannel> = _channel.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -108,6 +129,20 @@ class UpdateManager(context: Context) {
         }.getOrDefault(0L)
 
     /**
+     * 切换更新渠道（正式版 / 测试版）：保存选择、丢弃未完成的下载并立即按新渠道检查一次。
+     */
+    fun setChannel(newChannel: UpdateChannel) {
+        if (_channel.value == newChannel) return
+        prefs.edit().putString(KEY_CHANNEL, newChannel.storageValue).apply()
+        _channel.value = newChannel
+        downloadJob?.cancel()
+        downloadJob = null
+        File(updateDir(), PART_FILE_NAME).delete()
+        _state.value = UpdateUiState()
+        checkForUpdates(manual = true)
+    }
+
+    /**
      * 检查最新版本。
      * @param manual 手动检查（设置页点击）时，已是最新或失败会给出提示；静默检查只在发现新版本时弹窗。
      */
@@ -117,22 +152,52 @@ class UpdateManager(context: Context) {
             if (manual) _state.update { it.copy(dialogVisible = true) }
             return
         }
+        val channel = _channel.value
         scope.launch {
             _state.update { it.copy(status = UpdateStatus.Checking) }
             try {
-                val info = withContext(Dispatchers.IO) { fetchLatestRelease() }
-                if (info != null && compareVersions(info.versionName, currentVersionName) > 0) {
+                val info = withContext(Dispatchers.IO) { fetchLatestForChannel(channel) }
+                // 检查期间用户切换了渠道，丢弃过期结果
+                if (_channel.value != channel) return@launch
+                if (info != null && isNewerVersion(info.versionName, currentVersionName, channel)) {
                     _state.update { it.copy(status = UpdateStatus.Available(info), dialogVisible = true) }
                 } else {
                     _state.update { it.copy(status = UpdateStatus.UpToDate, dialogVisible = false) }
-                    if (manual) _messages.tryEmit("当前已是最新版本 v$currentVersionName")
+                    if (manual) {
+                        val tip = if (info == null) {
+                            "当前渠道暂无${channel.shortName}安装包"
+                        } else {
+                            "当前已是最新${channel.shortName} v$currentVersionName"
+                        }
+                        _messages.tryEmit(tip)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (_channel.value != channel) return@launch
                 val msg = e.message?.takeIf { it.isNotBlank() } ?: "网络异常"
                 _state.update { it.copy(status = UpdateStatus.Failed(msg), dialogVisible = false) }
                 if (manual) _messages.tryEmit("检查更新失败：$msg")
+            }
+        }
+    }
+
+    /**
+     * 判断远端版本相对当前安装版本是否应当提示更新。
+     * - 主版本号更高：提示；
+     * - 主版本号相同：
+     *   - Release 渠道：只有远端是同一主版本的正式版（当前装的是更早的 debug 包）才提示，便于从测试版切回正式版；
+     *   - Debug 渠道：当前是正式版时视为可切换到测试版；当前已是 debug 包则按后缀里的构建号比较。
+     */
+    private fun isNewerVersion(infoVersion: String, current: String, channel: UpdateChannel): Boolean {
+        val mainCmp = compareMainVersions(infoVersion, current)
+        if (mainCmp != 0) return mainCmp > 0
+        return when (channel) {
+            UpdateChannel.RELEASE -> compareVersions(infoVersion, current) > 0
+            UpdateChannel.DEBUG -> {
+                if (!current.contains(DEBUG_SUFFIX, ignoreCase = true)) true
+                else compareVersions(infoVersion, current) > 0
             }
         }
     }
@@ -272,8 +337,14 @@ class UpdateManager(context: Context) {
         appContext.startActivity(intent)
     }.isSuccess
 
-    private fun fetchLatestRelease(): UpdateInfo? {
-        val conn = openConnection(LATEST_RELEASE_API, acceptJson = true)
+    private fun fetchLatestForChannel(channel: UpdateChannel): UpdateInfo? =
+        when (channel) {
+            UpdateChannel.RELEASE -> fetchRelease(LATEST_RELEASE_API, channel)
+            UpdateChannel.DEBUG -> fetchRelease(DEBUG_LATEST_API, channel)
+        }
+
+    private fun fetchRelease(apiUrl: String, channel: UpdateChannel): UpdateInfo? {
+        val conn = openConnection(apiUrl, acceptJson = true)
         try {
             val code = conn.responseCode
             if (code == 404) return null
@@ -282,40 +353,67 @@ class UpdateManager(context: Context) {
 
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(body)
-            if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) return null
+            if (json.optBoolean("draft", false)) return null
 
-            val versionName = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
+            val rawBody = json.optString("body")
+            val versionName: String
+            val releaseNotes: String
+            if (channel == UpdateChannel.RELEASE) {
+                if (json.optBoolean("prerelease", false)) return null
+                versionName = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
+                releaseNotes = rawBody.trim()
+            } else {
+                // Debug 滚动预发布：版本号写在 Release 正文第一行的 "VERSION: x.y.z-debug.N"
+                versionName = parseDebugVersion(rawBody) ?: return null
+                releaseNotes = rawBody.lines()
+                    .filterNot { it.trim().startsWith(DEBUG_VERSION_PREFIX, ignoreCase = true) }
+                    .joinToString("\n")
+                    .trim()
+            }
             if (versionName.isBlank()) return null
 
-            var downloadUrl: String? = null
-            var sizeBytes = 0L
+            val apkNames = mutableListOf<Pair<String, JSONObject>>()
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        downloadUrl = asset.optString("browser_download_url")
-                        sizeBytes = asset.optLong("size")
-                        break
-                    }
+                    if (name.endsWith(".apk", ignoreCase = true)) apkNames += name to asset
                 }
             }
-            val apkUrl = downloadUrl?.takeIf { it.isNotBlank() }
-                ?: throw IOException("最新版本未附带 APK 安装包")
+            val picked = when (channel) {
+                UpdateChannel.RELEASE ->
+                    apkNames.firstOrNull { it.first.endsWith("-release.apk", ignoreCase = true) }
+                        ?: apkNames.firstOrNull { !it.first.contains("debug", ignoreCase = true) }
+                UpdateChannel.DEBUG -> apkNames.firstOrNull { it.first.contains("debug", ignoreCase = true) }
+            } ?: throw IOException(
+                if (channel == UpdateChannel.DEBUG) "测试版未附带 APK 安装包" else "最新版本未附带 APK 安装包"
+            )
+
+            val apkUrl = picked.second.optString("browser_download_url").takeIf { it.isNotBlank() }
+                ?: throw IOException("安装包下载地址无效")
 
             return UpdateInfo(
                 versionName = versionName,
-                releaseNotes = json.optString("body").trim(),
+                releaseNotes = releaseNotes,
                 downloadUrl = apkUrl,
                 releaseUrl = json.optString("html_url"),
-                sizeBytes = sizeBytes,
+                sizeBytes = picked.second.optLong("size"),
                 publishedAt = json.optString("published_at"),
             )
         } finally {
             conn.disconnect()
         }
     }
+
+    private fun parseDebugVersion(body: String): String? =
+        body.lines()
+            .firstOrNull { it.trim().startsWith(DEBUG_VERSION_PREFIX, ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.removePrefix("v")
+            ?.removePrefix("V")
+            ?.takeIf { it.isNotBlank() && '-' in it }
 
     private suspend fun downloadApk(info: UpdateInfo) {
         val dir = updateDir()
@@ -414,6 +512,17 @@ class UpdateManager(context: Context) {
         /** 与 GitHub 仓库保持一致；仓库改名后需同步修改这里。 */
         private const val REPOSITORY = "streesobrs/TabletMusicPlayer"
         private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPOSITORY/releases/latest"
+
+        /** Debug 渠道对应的滚动预发布标签，由 release 工作流每次构建自动更新。 */
+        private const val DEBUG_LATEST_TAG = "debug-latest"
+        private const val DEBUG_LATEST_API = "https://api.github.com/repos/$REPOSITORY/releases/tags/$DEBUG_LATEST_TAG"
+        /** Debug 预发布正文中标记版本号的行前缀。 */
+        private const val DEBUG_VERSION_PREFIX = "VERSION:"
+        /** 测试版 versionName 的后缀，如 0.0.1-debug.12。 */
+        private const val DEBUG_SUFFIX = "-debug"
+
+        private const val PREFS_NAME = "update_prefs"
+        private const val KEY_CHANNEL = "channel"
 
         private const val APK_FILE_NAME = "TabletMusicPlayer-update.apk"
         private const val PART_FILE_NAME = "$APK_FILE_NAME.part"

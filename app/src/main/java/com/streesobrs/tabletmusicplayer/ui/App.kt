@@ -131,6 +131,7 @@ fun TabletMusicApp(
     val artists by repository.artists.collectAsStateWithLifecycle()
     val playerState by playerManager.state.collectAsStateWithLifecycle()
     val updateState by updateManager.state.collectAsStateWithLifecycle()
+    val updateChannel by updateManager.channel.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -440,6 +441,8 @@ fun TabletMusicApp(
                                         isLoading = isLoading,
                                         versionName = updateManager.currentVersionName,
                                         updateState = updateState,
+                                        updateChannel = updateChannel,
+                                        onSelectChannel = { updateManager.setChannel(it) },
                                         onRescan = { repository.refresh() },
                                         onClearRecent = { repository.clearRecent() },
                                         onCheckUpdate = {

@@ -27,9 +27,31 @@ class VersionUtilsTest {
     }
 
     @Test
-    fun tagPrefixAndSuffixAreIgnored() {
-        assertEquals(0, compareVersions("v0.1.0", "0.1.0-beta"))
+    fun tagPrefixIsIgnored() {
         assertTrue(compareVersions("v0.1.1", "0.1.0-beta") > 0)
+        assertEquals(0, compareVersions("V0.1.0", "0.1.0"))
+    }
+
+    @Test
+    fun releaseIsNewerThanItsPreRelease() {
+        assertTrue(compareVersions("0.1.0", "0.1.0-beta") > 0)
+        assertTrue(compareVersions("0.0.1", "0.0.1-debug.12") > 0)
+        assertTrue(compareVersions("0.0.1-debug.12", "0.0.1") < 0)
+        assertTrue(compareVersions("0.0.2-debug.1", "0.0.1-debug.12") > 0)
+    }
+
+    @Test
+    fun debugBuildNumberIsComparedNumerically() {
+        assertTrue(compareVersions("0.0.1-debug.10", "0.0.1-debug.9") > 0)
+        assertTrue(compareVersions("0.0.1-debug.9", "0.0.1-debug.10") < 0)
+        assertEquals(0, compareVersions("0.0.1-debug.12", "v0.0.1-debug.12"))
+        assertTrue(compareVersions("0.0.1-debug", "0.0.1-debug.1") < 0)
+    }
+
+    @Test
+    fun compareMainVersionsIgnoresSuffix() {
+        assertEquals(0, compareMainVersions("0.0.1-debug.12", "0.0.1"))
+        assertTrue(compareMainVersions("0.0.2-debug.1", "0.0.1-debug.12") > 0)
     }
 
     @Test

@@ -1,27 +1,73 @@
 package com.streesobrs.tabletmusicplayer.update
 
 /**
- * 比较两个版本名（如 "v0.0.2"、"0.1.0"、"0.1.0-beta"）。
- * 按点分段逐段做数值比较，缺失的段视为 0，忽略前缀 v 与 - 之后的后缀。
+ * 比较两个版本名（如 "v0.0.2"、"0.1.0"、"0.1.0-beta"、"0.0.1-debug.12"）。
+ *
+ * 规则（兼容 SemVer 的常用子集）：
+ * 1. 忽略前缀 v/V，先按点分段对主版本号做数值比较，缺失段视为 0；
+ * 2. 主版本号相同时，不带后缀的正式版 > 带后缀的预发布版（0.0.1 > 0.0.1-debug.12）；
+ * 3. 都带后缀时，把 '-' 后面的后缀按 '.' 分段比较：纯数字按数值比较，数字段小于文本段，
+ *    文本段按字典序比较，前面的段相同而段数更多者更大（debug.10 > debug.9）。
  *
  * @return 负数表示 a < b，0 表示相等，正数表示 a > b
  */
 fun compareVersions(a: String, b: String): Int {
     val pa = parseVersion(a)
     val pb = parseVersion(b)
-    val size = maxOf(pa.size, pb.size)
+    val mainCmp = compareNumberLists(pa.main, pb.main)
+    if (mainCmp != 0) return mainCmp
+    return when {
+        pa.pre == null && pb.pre == null -> 0
+        pa.pre == null -> 1
+        pb.pre == null -> -1
+        else -> comparePreRelease(pa.pre, pb.pre)
+    }
+}
+
+/** 只比较主版本号（忽略 '-' 之后的后缀），用于判断两个包是否属于同一个发布版本。 */
+fun compareMainVersions(a: String, b: String): Int =
+    compareNumberLists(parseVersion(a).main, parseVersion(b).main)
+
+private data class ParsedVersion(val main: List<Int>, val pre: List<String>?)
+
+private fun parseVersion(raw: String): ParsedVersion {
+    val trimmed = raw.trim().removePrefix("v").removePrefix("V")
+    val mainPart = trimmed.substringBefore('-')
+    val prePart = trimmed.substringAfter('-', "").trim()
+    val main = mainPart.split('.').map { it.trim().toIntOrNull() ?: 0 }
+    val pre = prePart.split('.')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .takeIf { it.isNotEmpty() }
+    return ParsedVersion(main, pre)
+}
+
+private fun compareNumberLists(a: List<Int>, b: List<Int>): Int {
+    val size = maxOf(a.size, b.size)
     for (i in 0 until size) {
-        val va = pa.getOrElse(i) { 0 }
-        val vb = pb.getOrElse(i) { 0 }
+        val va = a.getOrElse(i) { 0 }
+        val vb = b.getOrElse(i) { 0 }
         if (va != vb) return va.compareTo(vb)
     }
     return 0
 }
 
-private fun parseVersion(raw: String): List<Int> =
-    raw.trim()
-        .removePrefix("v")
-        .removePrefix("V")
-        .substringBefore('-')
-        .split('.')
-        .map { it.trim().toIntOrNull() ?: 0 }
+private fun comparePreRelease(a: List<String>, b: List<String>): Int {
+    val size = minOf(a.size, b.size)
+    for (i in 0 until size) {
+        val cmp = comparePreIdentifier(a[i], b[i])
+        if (cmp != 0) return cmp
+    }
+    return a.size.compareTo(b.size)
+}
+
+private fun comparePreIdentifier(a: String, b: String): Int {
+    val na = a.toIntOrNull()
+    val nb = b.toIntOrNull()
+    return when {
+        na != null && nb != null -> na.compareTo(nb)
+        na != null -> -1 // 数字标识符优先级低于文本标识符
+        nb != null -> 1
+        else -> a.compareTo(b)
+    }
+}

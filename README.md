@@ -97,8 +97,10 @@ VERSION_CODE=1
    - 当前 `VERSION_NAME` 对应的 tag（如 `v0.0.1`）**尚不存在** → 直接发布当前版本（首次发版即 **v0.0.1 / versionCode 1**）
    - tag **已存在** → 自动 patch +1（`0.0.2`、`0.0.3`…）并将 `VERSION_CODE` +1
 3. 构建开启 R8 混淆的 Release APK
-4. 提交 `version.properties`（提交信息 `chore(release): vX.Y.Z [skip ci]`）并创建并推送 tag `vX.Y.Z`
-5. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk` 与 `SHA256SUMS.txt`，自动生成 Release Notes，并自动将本次版本推送给已安装旧版本的用户作为应用内更新源
+4. 构建 Debug APK：`versionName` 为 `X.Y.Z-debug.<GITHUB_RUN_NUMBER>`，与正式版共用同一签名证书
+5. 提交 `version.properties`（提交信息 `chore(release): vX.Y.Z [skip ci]`）并创建并推送 tag `vX.Y.Z`
+6. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk` 与 `SHA256SUMS.txt`，自动生成 Release Notes，并自动将本次版本推送给已安装旧版本的用户作为应用内更新源
+7. 移动标签 `debug-latest` 并更新同名滚动预发布（prerelease），上传 `TabletMusicPlayer-debug.apk`，作为应用内 **Debug 测试版渠道** 的更新源
 
 也可以手动发版：在 GitHub 仓库页面 **Actions → Release → Run workflow**，选择递增方式：
 
@@ -112,7 +114,7 @@ VERSION_CODE=1
 - 工作流权限为 `contents: write`，使用内置 `GITHUB_TOKEN` 推送提交与 tag；如果 `master` 开启了分支保护，需要允许 GitHub Actions 推送，或改为在后台手动合并版本号提交
 - 自动发版后，本地仓库会落后于远端一个版本号提交，继续开发前先执行 `git pull --rebase`
 - 标签格式为 `vX.Y.Z`，与 `version.properties` 中的 `VERSION_NAME` 一一对应
-- **草稿（draft）和预发布（prerelease）Release 不会推送给用户**；应用内检查的是最新正式 Release
+- **草稿（draft）和预发布（prerelease）Release 不会推送给正式版渠道**；正式版检查的是最新正式 Release，只有把设置里的更新渠道切到 Debug 测试版时才会读取滚动预发布 `debug-latest`
 
 ### `ci.yml`：PR / 非主分支校验
 
@@ -122,7 +124,11 @@ VERSION_CODE=1
 
 实现位于 `app/src/main/java/com/streesobrs/tabletmusicplayer/update/`，交互界面在 `ui/components/UpdateDialog.kt`：
 
-1. **检查更新**：启动应用时静默请求 `https://api.github.com/repos/streesobrs/TabletMusicPlayer/releases/latest`；或在「设置 → 检查更新」手动触发。读取 `tag_name`（如 `v0.0.2`）与 `.apk` 资产地址，用 `compareVersions()` 与当前版本比较
+1. **检查更新**：启动应用时静默请求 GitHub API；或在「设置 → 检查更新」手动触发。读取版本号与 `.apk` 资产地址，用 `compareVersions()` 与当前版本比较
+   - **更新渠道**（「设置 → 更新渠道」可切换，选择会持久化）：
+     - **正式版 Release**（默认）：请求 `releases/latest` 取 tag `vX.Y.Z`，下载 `TabletMusicPlayer-vX.Y.Z-release.apk`
+     - **测试版 Debug**：请求 `releases/tags/debug-latest`，从预发布正文的 `VERSION:` 行读取 `X.Y.Z-debug.N`，下载 `TabletMusicPlayer-debug.apk`
+   - 版本比较支持预发布后缀：正式版 > 同主版本测试版（`0.0.1` > `0.0.1-debug.12`），测试版之间按构建号数值比较；在正式版上切到 Debug 渠道会直接提示同主版本的测试版，切回 Release 则会提示装回正式版
 2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
 3. **下载**：在应用内把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，对话框实时显示进度与已下载大小，可取消；下载完成后用 `PackageManager.getPackageArchiveInfo()` 校验确实是本应用的合法 APK
 4. **安装**：通过 `FileProvider`（authority `${applicationId}.fileprovider`）把安装包交给系统安装程序。首次安装会跳转系统「安装未知应用」授权页，授权返回后自动继续安装；已授权时直接弹出系统安装确认
@@ -131,6 +137,7 @@ VERSION_CODE=1
 注意事项：
 
 - **签名必须一致**：从应用内更新覆盖安装要求新旧 APK 使用同一签名证书。仓库内置的 `signing/tabletmusicplayer-release.jks` 正是为此准备（无需任何配置即可让各版本签名一致）。如果改用 Secrets 中的私有证书，已经在用默认证书的用户需要**卸载重装一次**，之后固定使用私有证书
+- **Debug 包同样使用内置证书**：CI 每次运行生成的默认 debug 证书都是随机的，无法覆盖安装；因此 `debug` 构建类型也指向同一签名配置。这样正式版与测试版同包名同签名，在设置页切换渠道后可以直接互相覆盖安装。此前用本地默认 debug 证书装过的旧包需卸载一次
 - 仓库名或用户名变更时，需同步修改 `UpdateManager.kt` 中的 `REPOSITORY` 常量
 - 未登录的 GitHub API 每个 IP 每小时限 60 次请求；超限会提示「GitHub 访问受限，请稍后再试」，不影响播放
 - 启动时的静默检查最多弹一次更新提示，点「稍后」后可在设置页再次打开；应用不申请忽略电量优化等额外权限
