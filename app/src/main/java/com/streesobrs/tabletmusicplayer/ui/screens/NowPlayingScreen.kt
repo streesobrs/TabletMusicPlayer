@@ -1,0 +1,576 @@
+package com.streesobrs.tabletmusicplayer.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import com.streesobrs.tabletmusicplayer.data.model.Music
+import com.streesobrs.tabletmusicplayer.playback.PlayerState
+import com.streesobrs.tabletmusicplayer.ui.components.AlbumArt
+import com.streesobrs.tabletmusicplayer.ui.components.rememberAlbumArt
+import com.streesobrs.tabletmusicplayer.ui.theme.gradientFor
+import com.streesobrs.tabletmusicplayer.util.MusicUtils
+import androidx.compose.foundation.isSystemInDarkTheme
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NowPlayingScreen(
+    state: PlayerState,
+    favorites: Set<Long>,
+    onClose: () -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onToggleFavorite: (Music) -> Unit,
+    onAddToPlaylist: (Music) -> Unit,
+    onShare: (Music) -> Unit,
+    onJumpTo: (Int) -> Unit,
+    onRemoveFromQueue: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val song = state.current ?: return
+    val dark = isSystemInDarkTheme()
+    val art = rememberAlbumArt(song.albumId, song.uri, 512)
+    val dominant = remember(art, song.albumId) {
+        art?.let { averageColor(it) } ?: gradientFor(song.albumId).first()
+    }
+    val topColor = if (dark) lerp(dominant, Color(0xFF121016), 0.58f) else lerp(dominant, Color.White, 0.6f)
+    val bottomColor = MaterialTheme.colorScheme.background
+
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    var showQueue by remember { mutableStateOf(false) }
+    LaunchedEffect(song.id) { dragValue = null }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(topColor, bottomColor))),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            // 顶栏
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "收起",
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "正在播放",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = song.album,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { showQueue = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = "播放队列",
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                val wide = maxWidth >= 720.dp
+                if (wide) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 48.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(48.dp),
+                    ) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val side = minOf(maxWidth, maxHeight * 0.82f)
+                            AlbumArt(
+                                albumId = song.albumId,
+                                songUri = song.uri,
+                                modifier = Modifier
+                                    .size(side)
+                                    .shadow(28.dp, RoundedCornerShape(32.dp)),
+                                cornerRadius = 32.dp,
+                                iconFraction = 0.34f,
+                            )
+                        }
+                        NowPlayingDetails(
+                            modifier = Modifier.weight(1f),
+                            song = song,
+                            state = state,
+                            isFavorite = song.id in favorites,
+                            dragValue = dragValue,
+                            onDragChange = { dragValue = it },
+                            onToggle = onToggle,
+                            onNext = onNext,
+                            onPrevious = onPrevious,
+                            onSeek = onSeek,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onToggleFavorite = { onToggleFavorite(song) },
+                            onAddToPlaylist = { onAddToPlaylist(song) },
+                            onShare = { onShare(song) },
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        AlbumArt(
+                            albumId = song.albumId,
+                            songUri = song.uri,
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .aspectRatio(1f)
+                                .shadow(22.dp, RoundedCornerShape(28.dp)),
+                            cornerRadius = 28.dp,
+                            iconFraction = 0.34f,
+                        )
+                        Spacer(Modifier.height(24.dp))
+                        NowPlayingDetails(
+                            modifier = Modifier.fillMaxWidth(),
+                            song = song,
+                            state = state,
+                            isFavorite = song.id in favorites,
+                            dragValue = dragValue,
+                            onDragChange = { dragValue = it },
+                            onToggle = onToggle,
+                            onNext = onNext,
+                            onPrevious = onPrevious,
+                            onSeek = onSeek,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onToggleFavorite = { onToggleFavorite(song) },
+                            onAddToPlaylist = { onAddToPlaylist(song) },
+                            onShare = { onShare(song) },
+                        )
+                        Spacer(Modifier.height(16.dp))
+                    }
+                }
+            }
+        }
+
+        if (showQueue) {
+            QueueSheet(
+                state = state,
+                onDismiss = { showQueue = false },
+                onJumpTo = { index ->
+                    onJumpTo(index)
+                    showQueue = false
+                },
+                onRemove = onRemoveFromQueue,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingDetails(
+    song: Music,
+    state: PlayerState,
+    isFavorite: Boolean,
+    dragValue: Float?,
+    onDragChange: (Float?) -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val progress = dragValue ?: state.progress
+    val shownPosition = if (dragValue != null) (dragValue * state.durationMs).toLong() else state.positionMs
+
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${song.artist} · ${song.album}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onToggleFavorite) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                    tint = if (isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Slider(
+            value = progress.coerceIn(0f, 1f),
+            onValueChange = { onDragChange(it) },
+            onValueChangeFinished = {
+                val target = ((dragValue ?: state.progress) * state.durationMs).toLong()
+                onSeek(target)
+                onDragChange(null)
+            },
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+            ),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                text = MusicUtils.formatDuration(shownPosition),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = MusicUtils.formatDuration(state.durationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onToggleShuffle) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = "随机播放",
+                    tint = if (state.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "上一曲",
+                    modifier = Modifier.size(40.dp),
+                )
+            }
+            FilledIconButton(
+                onClick = onToggle,
+                modifier = Modifier.size(76.dp),
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                    modifier = Modifier.size(44.dp),
+                )
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "下一曲",
+                    modifier = Modifier.size(40.dp),
+                )
+            }
+            IconButton(onClick = onCycleRepeat) {
+                val (icon, enabled) = when (state.repeatMode) {
+                    Player.REPEAT_MODE_ONE -> Icons.Rounded.RepeatOne to true
+                    Player.REPEAT_MODE_ALL -> Icons.Rounded.Repeat to true
+                    else -> Icons.Rounded.Repeat to false
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = "循环模式",
+                    tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onAddToPlaylist) {
+                Icon(Icons.Rounded.PlaylistAdd, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("添加到歌单")
+            }
+            Spacer(Modifier.width(10.dp))
+            TextButton(onClick = onShare) {
+                Icon(Icons.Rounded.Share, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("分享")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QueueSheet(
+    state: PlayerState,
+    onDismiss: () -> Unit,
+    onJumpTo: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "播放队列",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${state.queue.size} 首",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            if (state.queue.isEmpty()) {
+                Text(
+                    text = "播放队列是空的",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                ) {
+                    itemsIndexed(state.queue, key = { index, s -> "${s.id}-$index" }) { index, item ->
+                        val isCurrent = index == state.queueIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    else Color.Transparent
+                                )
+                                .clickable { onJumpTo(index) }
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AlbumArt(
+                                albumId = item.albumId,
+                                songUri = item.uri,
+                                modifier = Modifier.size(44.dp),
+                                cornerRadius = 10.dp,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = item.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Equalizer,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemove(index) },
+                                enabled = state.queue.size > 1,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "移出队列",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 提取封面主色调并提升饱和度，用于正在播放页的渐变背景 */
+private fun averageColor(image: ImageBitmap): Color = runCatching {
+    val source = image.asAndroidBitmap()
+    val small = Bitmap.createScaledBitmap(source, 24, 24, false)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var count = 0
+    for (y in 0 until small.height) {
+        for (x in 0 until small.width) {
+            val pixel = small.getPixel(x, y)
+            if (android.graphics.Color.alpha(pixel) > 128) {
+                r += android.graphics.Color.red(pixel)
+                g += android.graphics.Color.green(pixel)
+                b += android.graphics.Color.blue(pixel)
+                count++
+            }
+        }
+    }
+    if (count == 0) return@runCatching Color(0xFF6D5BFF)
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(
+        android.graphics.Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt()),
+        hsv,
+    )
+    Color.hsv(
+        hue = hsv[0],
+        saturation = hsv[1].coerceAtLeast(0.38f),
+        value = hsv[2].coerceIn(0.5f, 0.86f),
+    )
+}.getOrDefault(Color(0xFF6D5BFF))

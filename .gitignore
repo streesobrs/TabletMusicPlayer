@@ -1,10 +1,27 @@
-*.iml
-.gradle
-/local.properties
-/.idea/
-.DS_Store
+# ---- 构建产物 ----
 /build
+/app/build
+.gradle/
+.kotlin/
 /captures
 .externalNativeBuild
 .cxx
+
+# ---- 本地环境与 IDE ----
+*.iml
 local.properties
+/.idea/
+.DS_Store
+.trae/
+
+# ---- 本地签名与密钥（绝对不要提交）----
+keystore.properties
+*.jks
+*.keystore
+
+# ---- 打包输出 ----
+*.apk
+*.aab
+
+# ---- 早期版本留下的旧布局备份 ----
+backup_layouts/
