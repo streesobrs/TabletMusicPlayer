@@ -349,6 +349,15 @@ class UpdateManager(context: Context) {
         // 优先读取 Release 附件里的 update.json：
         // 走 github.com 的下载跳转（CDN），不消耗 GitHub API 的匿名 60 次/小时配额，
         // 避免开着加速器 / 代理共享出口 IP 时被 API 限流（403）。
+        // 测试版渠道同时检查正式版：若正式版主版本已领先 debug-latest，则推送正式版。
+        if (channel == UpdateChannel.RELEASE) return fetchForChannel(UpdateChannel.RELEASE)
+        // 测试版渠道的两个来源互不影响：任一请求失败仍可使用另一个
+        val debug = runCatching { fetchForChannel(UpdateChannel.DEBUG) }.getOrNull()
+        val release = runCatching { fetchForChannel(UpdateChannel.RELEASE) }.getOrNull()
+        return pickUpdateCandidate(channel, debug, release)
+    }
+
+    private fun fetchForChannel(channel: UpdateChannel): UpdateInfo? {
         try {
             val info = fetchManifest(channel)
             if (info != null) return info

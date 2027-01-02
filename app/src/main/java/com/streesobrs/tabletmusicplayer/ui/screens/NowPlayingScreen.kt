@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -67,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -131,8 +133,13 @@ fun NowPlayingScreen(
     val dominant = remember(art, song.albumId) {
         art?.let { averageColor(it) } ?: gradientFor(song.albumId).first()
     }
-    val topColor = if (dark) lerp(dominant, Color(0xFF121016), 0.58f) else lerp(dominant, Color.White, 0.6f)
     val bottomColor = MaterialTheme.colorScheme.background
+    val topColor = if (dark) {
+        lerp(dominant, Color(0xFF121016), 0.68f)
+    } else {
+        lerp(dominant, Color.White, 0.78f)
+    }
+    val midColor = lerp(topColor, bottomColor, 0.55f)
 
     var dragValue by remember { mutableStateOf<Float?>(null) }
     var showQueue by remember { mutableStateOf(false) }
@@ -145,7 +152,7 @@ fun NowPlayingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(topColor, bottomColor))),
+            .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor))),
     ) {
         Column(
             modifier = Modifier
@@ -159,7 +166,10 @@ fun NowPlayingScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (embedded) 8.dp else 4.dp),
+                    .padding(
+                        horizontal = if (embedded) 12.dp else 24.dp,
+                        vertical = if (embedded) 8.dp else 12.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (embedded) {
@@ -182,13 +192,13 @@ fun NowPlayingScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = song.album,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (state.queue.isNotEmpty() && state.queueIndex >= 0) {
+                        Text(
+                            text = "第 ${state.queueIndex + 1} / ${state.queue.size} 首",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Row {
                     IconButton(onClick = { showLyrics = !showLyrics }) {
@@ -231,9 +241,9 @@ fun NowPlayingScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 48.dp, vertical = 12.dp),
+                            .padding(horizontal = 56.dp, vertical = 24.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(64.dp),
                     ) {
                         BoxWithConstraints(
                             modifier = Modifier
@@ -241,13 +251,13 @@ fun NowPlayingScreen(
                                 .fillMaxHeight(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            val side = minOf(maxWidth, maxHeight * 0.82f)
+                            val side = minOf(maxWidth, maxHeight * 0.74f, 460.dp)
                             AlbumArt(
                                 albumId = song.albumId,
                                 songUri = song.uri,
                                 modifier = Modifier
                                     .size(side)
-                                    .shadow(28.dp, RoundedCornerShape(32.dp))
+                                    .shadow(24.dp, RoundedCornerShape(32.dp))
                                     .clickable { showLyrics = true },
                                 cornerRadius = 32.dp,
                                 iconFraction = 0.34f,
@@ -255,6 +265,9 @@ fun NowPlayingScreen(
                         }
                         NowPlayingDetails(
                             modifier = Modifier.weight(1f),
+                            wide = true,
+                            lyrics = lyrics,
+                            onOpenLyrics = { showLyrics = true },
                             song = song,
                             state = state,
                             isFavorite = song.id in favorites,
@@ -380,24 +393,28 @@ private fun NowPlayingDetails(
     onOpenSleepTimer: () -> Unit,
     onOpenSpeed: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    wide: Boolean = false,
+    lyrics: Lyrics? = null,
+    onOpenLyrics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val progress = dragValue ?: state.progress
     val shownPosition = if (dragValue != null) (dragValue * state.durationMs).toLong() else state.positionMs
 
     Column(modifier = modifier) {
+        if (wide) Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
                     text = song.title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (wide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(if (wide) 8.dp else 4.dp))
                 Text(
                     text = "${song.artist} · ${song.album}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -408,11 +425,22 @@ private fun NowPlayingDetails(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = if (isFavorite) "取消收藏" else "收藏",
                     tint = if (isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (wide) 32.dp else 24.dp),
                 )
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        if (wide) {
+            Spacer(Modifier.height(24.dp))
+            LyricsPreview(
+                lyrics = lyrics,
+                positionMs = state.positionMs,
+                onOpenLyrics = onOpenLyrics,
+            )
+            Spacer(Modifier.height(24.dp))
+        } else {
+            Spacer(Modifier.height(10.dp))
+        }
 
         Slider(
             value = progress.coerceIn(0f, 1f),
@@ -537,35 +565,97 @@ private fun NowPlayingDetails(
             Spacer(Modifier.height(4.dp))
         }
 
+        val actionColors = ButtonDefaults.textButtonColors(
+            contentColor = if (wide) MaterialTheme.colorScheme.onSurfaceVariant
+            else MaterialTheme.colorScheme.primary,
+        )
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalArrangement = Arrangement.spacedBy(0.dp),
+            horizontalArrangement = if (wide) Arrangement.spacedBy(4.dp) else Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TextButton(onClick = onOpenSleepTimer) {
+            TextButton(onClick = onOpenSleepTimer, colors = actionColors) {
                 Icon(Icons.Rounded.Timer, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("定时关闭")
             }
-            TextButton(onClick = onOpenSpeed) {
+            TextButton(onClick = onOpenSpeed, colors = actionColors) {
                 Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("倍速")
             }
-            TextButton(onClick = onOpenEqualizer) {
+            TextButton(onClick = onOpenEqualizer, colors = actionColors) {
                 Icon(Icons.Rounded.Equalizer, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("音效")
             }
-            TextButton(onClick = onAddToPlaylist) {
+            TextButton(onClick = onAddToPlaylist, colors = actionColors) {
                 Icon(Icons.Rounded.PlaylistAdd, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("添加到歌单")
             }
-            TextButton(onClick = onShare) {
+            TextButton(onClick = onShare, colors = actionColors) {
                 Icon(Icons.Rounded.Share, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("分享")
+            }
+        }
+    }
+}
+
+/** 宽屏播放页的同步歌词预览：展示当前行与下一行，点击展开完整歌词 */
+@Composable
+private fun LyricsPreview(
+    lyrics: Lyrics?,
+    positionMs: Long,
+    onOpenLyrics: () -> Unit,
+) {
+    val activeIndex = lyrics?.activeIndex(positionMs) ?: -1
+    val current = lyrics?.lines?.getOrNull(activeIndex)?.text.orEmpty()
+    val next = lyrics?.lines?.getOrNull(activeIndex + 1)?.text.orEmpty()
+    val hasLyrics = current.isNotBlank() || next.isNotBlank()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.48f))
+            .clickable(onClick = onOpenLyrics)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+    ) {
+        if (hasLyrics) {
+            Text(
+                text = current.ifBlank { "♪" },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (next.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = next,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Lyrics,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "暂无歌词，点击选择或关联 .lrc 文件",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

@@ -28,6 +28,26 @@ fun compareVersions(a: String, b: String): Int {
 fun compareMainVersions(a: String, b: String): Int =
     compareNumberLists(parseVersion(a).main, parseVersion(b).main)
 
+/**
+ * 按更新渠道从测试版 / 正式版两个候选中选出应推送的版本：
+ * - 正式版渠道只看正式版；
+ * - 测试版渠道默认看 debug-latest，但若正式版的主版本更高（说明正式版已领先测试版），
+ *   则推送正式版，避免测试版用户漏掉新发布的正式版。
+ */
+fun pickUpdateCandidate(
+    channel: UpdateChannel,
+    debug: UpdateInfo?,
+    release: UpdateInfo?,
+): UpdateInfo? = when (channel) {
+    UpdateChannel.RELEASE -> release
+    UpdateChannel.DEBUG -> when {
+        release == null -> debug
+        debug == null -> release
+        compareMainVersions(release.versionName, debug.versionName) > 0 -> release
+        else -> debug
+    }
+}
+
 private data class ParsedVersion(val main: List<Int>, val pre: List<String>?)
 
 private fun parseVersion(raw: String): ParsedVersion {

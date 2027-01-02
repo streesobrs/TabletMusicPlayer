@@ -11,7 +11,7 @@
 
 - **本地曲库**：基于 MediaStore 扫描设备音频（Android 10+ 分区存储，无需 `DATA` 路径），支持读取内嵌专辑封面与 ID3 标签
 - **播放**：后台播放（`MediaSessionService` 前台服务）、通知栏 / 锁屏 / 耳机按键控制、随机播放、循环（关 / 列表 / 单曲）
-- **全屏正在播放页**：封面主色渐变背景、可拖动进度条、播放队列弹层（点歌跳转 / 移出队列）
+- **全屏正在播放页**：封面主色柔和渐变背景、可拖动进度条、播放队列弹层（点歌跳转 / 移出队列）；平板宽屏下放大标题、显示同步歌词预览卡片（点击展开完整歌词）与队列位置，减少留白与信息重复
 - **歌词显示**：自动读取音频内嵌歌词（MP3 ID3 USLT / FLAC VORBIS_COMMENT）、同目录同名 `.lrc`，也可手动选择本地 `.lrc` 关联到歌曲；按播放进度高亮并自动滚动，点击歌词行可跳转
 - **播放增强**：定时关闭（15 / 30 / 45 / 60 分钟或播完当前歌曲）、播放速度 0.5x–2.0x、系统音效均衡器（预设与多频段调节，设备不支持时自动降级）
 - **浏览与整理**：歌曲搜索与 5 种排序、专辑网格与详情、歌手列表与详情、我的收藏、最近播放、自建歌单（新建 / 重命名 / 删除 / 移除歌曲）
@@ -134,7 +134,7 @@ VERSION_CODE=1
 - 工作流权限为 `contents: write`，使用内置 `GITHUB_TOKEN` 推送提交与 tag；如果 `master` 开启了分支保护，需要允许 GitHub Actions 推送，或改为在后台手动合并版本号提交
 - 发版后，本地仓库会落后于远端一个版本号提交，继续开发前先执行 `git pull --rebase`
 - 标签格式为 `vX.Y.Z`，与 `version.properties` 中的 `VERSION_NAME` 一一对应
-- **草稿（draft）和预发布（prerelease）Release 不会推送给正式版渠道**；正式版检查的是最新正式 Release，只有把设置里的更新渠道切到 Debug 测试版时才会读取滚动预发布 `debug-latest`
+- **草稿（draft）和预发布（prerelease）Release 不会推送给正式版渠道**；正式版只检查最新正式 Release。测试版渠道会同时比较 `debug-latest` 与最新正式版：当正式版主版本更高时直接推送正式版，避免测试版用户漏掉新发布的正式版
 
 ### `ci.yml`：PR / 非主分支校验
 
@@ -147,7 +147,7 @@ VERSION_CODE=1
 1. **检查更新**：启动应用时静默检查；或在「设置 → 检查更新」手动触发。优先读取 Release 附件中的 `update.json`，读取失败再回退 GitHub API。拿到版本号与 `.apk` 地址后，用 `compareVersions()` 与当前版本比较
    - **更新渠道**（「设置 → 更新渠道」可切换，选择会持久化）：
      - **正式版 Release**（默认）：读取 `releases/latest/download/update.json`，对应 tag `vX.Y.Z` 与 `TabletMusicPlayer-vX.Y.Z-release.apk`
-     - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-X.Y.Z-debug.N.apk`
+     - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-X.Y.Z-debug.N.apk`；同时读取正式版清单，若正式版主版本更高（如 `0.0.3` > `0.0.2-debug.3`）则推送正式版，同主版本仍推送测试版（便于从正式版切到测试版）
    - 版本比较支持预发布后缀：正式版 > 同主版本测试版（`0.0.1` > `0.0.1-debug.12`），测试版之间按构建号数值比较；在正式版上切到 Debug 渠道会直接提示同主版本的测试版，切回 Release 则会提示装回正式版
 2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
 3. **下载**：在应用内把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，对话框实时显示进度与已下载大小，可取消；下载完成后用 `PackageManager.getPackageArchiveInfo()` 校验确实是本应用的合法 APK
