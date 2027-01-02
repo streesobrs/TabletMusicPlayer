@@ -68,7 +68,7 @@ fun SettingsScreen(
         UpdateStatus.Checking -> "正在检查更新…"
         UpdateStatus.UpToDate -> "当前已是最新${updateChannel.shortName} v$versionName"
         is UpdateStatus.Available -> "发现新${updateChannel.shortName} v${status.info.versionName}，点击查看"
-        is UpdateStatus.Downloading -> "正在下载新版本 ${(status.progress * 100f).roundToInt()}%"
+        is UpdateStatus.Downloading -> "后台下载新版本 ${(status.progress * 100f).roundToInt()}%，息屏不中断"
         is UpdateStatus.Downloaded -> "新版本 v${status.info.versionName} 已下载，点击安装"
         is UpdateStatus.NeedsPermission -> "新版本 v${status.info.versionName} 待安装，需允许安装未知应用"
         is UpdateStatus.Failed -> "上次检查失败：${status.message}，点击重试"

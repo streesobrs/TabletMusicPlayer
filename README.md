@@ -17,7 +17,7 @@
 - **浏览与整理**：歌曲搜索与 5 种排序、专辑网格与详情、歌手列表与详情、我的收藏、最近播放、自建歌单（新建 / 重命名 / 删除 / 移除歌曲）
 - **自适应布局**：宽度 ≥ 600dp 使用左侧 `NavigationRail`，窄屏使用底部 `NavigationBar`；底部常驻迷你播放条；宽度 ≥ 960dp 的「歌曲」页采用左侧列表 + 右侧常驻播放面板的双栏布局（复用播放页全部功能）
 - **深色模式**：Material 3 明暗两套配色，跟随系统深浅色自动切换
-- **应用内更新**：启动时静默检查 GitHub Releases，发现新版本弹窗展示更新日志，应用内下载 APK 并调起系统安装（需允许一次「安装未知应用」），也可在「设置 → 检查更新」手动检查
+- **应用内更新**：启动时静默检查 GitHub Releases，发现新版本弹窗展示更新日志，前台服务后台下载 APK（息屏不中断、进度通知、断点续传）并调起系统安装（需允许一次「安装未知应用」），也可在「设置 → 检查更新」手动检查
 - **本地持久化**：收藏、最近播放、自建歌单、播放速度、均衡器设置、`.lrc` 关联保存在 SharedPreferences
 
 ## 下载安装
@@ -150,7 +150,7 @@ VERSION_CODE=1
      - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-X.Y.Z-debug.N.apk`；同时读取正式版清单，两者按完整版本号取更高者推送
    - 版本顺序与发布节奏一致：`0.0.2 → 0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1`。即主版本号更高者优先，同主版本正式版 > 预发布版，测试版之间按序号数值比较；这样在 `0.0.3-debug.2` 上会收到正式版 `0.0.3`，在 `0.0.3` 上会收到 `0.0.4-debug.1`
 2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
-3. **下载**：在应用内把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，对话框实时显示进度与已下载大小，可取消；下载完成后用 `PackageManager.getPackageArchiveInfo()` 校验确实是本应用的合法 APK
+3. **下载**：由 `UpdateDownloadService`（`foregroundServiceType="dataSync"`）在前台服务中把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，**息屏、锁屏、切到后台都会继续下载**；通知栏显示进度与「取消下载」按钮，对话框也实时同步进度。支持 HTTP Range 断点续传与网络波动自动重试（最多 3 次），完成后校验 `sha256`（若清单提供）并用 `PackageManager.getPackageArchiveInfo()` 确认是本应用的合法 APK
 4. **安装**：通过 `FileProvider`（authority `${applicationId}.fileprovider`）把安装包交给系统安装程序。首次安装会跳转系统「安装未知应用」授权页，授权返回后自动继续安装；已授权时直接弹出系统安装确认
 5. **新版本生效**：系统覆盖安装后保留所有本地数据（收藏、歌单、最近播放）；升级后的应用继续按同样流程检查下一版本
 
@@ -161,6 +161,7 @@ VERSION_CODE=1
 - 仓库名或用户名变更时，需同步修改 `UpdateManager.kt` 中的 `REPOSITORY` 常量
 - **检查更新优先读取 Release 附件中的 `update.json`**（`releases/latest/download/update.json` 与 `releases/download/debug-latest/update.json`），走 `github.com` 下载跳转（CDN），不消耗 GitHub API 的匿名配额；只有清单不存在（旧版本 Release）时才回退 API。这样开着加速器 / 代理（共享出口 IP 容易把 API 60 次/小时限流打满）也能正常检查更新
 - 启动时的静默检查最多弹一次更新提示，点「稍后」后可在设置页再次打开；应用不申请忽略电量优化等额外权限
+- 下载期间若应用进程被系统回收，重新打开时会根据已保存的下载信息恢复状态：已完成则提示安装，未完成则允许重新下载
 
 ## 发布签名
 
@@ -226,6 +227,7 @@ app/src/main/java/com/streesobrs/tabletmusicplayer/
 │   └── EqualizerState.kt      # 均衡器界面状态与 MediaSession 命令常量
 ├── update/
 │   ├── UpdateManager.kt       # GitHub Release 检查、APK 下载校验、调起安装、状态流
+│   ├── UpdateDownloadService.kt # 前台服务后台下载 APK 与进度通知
 │   └── VersionUtils.kt        # 语义化版本比较（有单元测试覆盖）
 ├── ui/
 │   ├── App.kt                 # 导航结构、自适应导航栏、全局状态
@@ -254,7 +256,8 @@ version.properties             # 版本号唯一来源
 | --- | --- |
 | `READ_MEDIA_AUDIO`（Android 13+）/ `READ_EXTERNAL_STORAGE`（≤ Android 12） | 扫描本地音频文件与读取内嵌封面 |
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 后台播放前台服务 |
-| `POST_NOTIFICATIONS`（Android 13+） | 展示通知栏播放控制 |
+| `FOREGROUND_SERVICE_DATA_SYNC` | 后台下载更新包的前台服务 |
+| `POST_NOTIFICATIONS`（Android 13+） | 展示通知栏播放控制与更新下载进度 |
 | `WAKE_LOCK` | 后台/息屏播放时保持唤醒 |
 | `MODIFY_AUDIO_SETTINGS` | 设置系统音效均衡器 |
 | `INTERNET` | 仅用于检查更新与下载新版本 APK（GitHub Releases） |

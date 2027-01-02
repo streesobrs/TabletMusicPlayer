@@ -108,6 +108,12 @@ fun UpdateDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "息屏或切到后台也会继续下载，可在通知栏查看进度或取消",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     is UpdateStatus.Downloaded -> {

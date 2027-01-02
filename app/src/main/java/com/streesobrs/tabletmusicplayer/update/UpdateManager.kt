@@ -10,9 +10,9 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,7 +118,12 @@ class UpdateManager(context: Context) {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    private var downloadJob: Job? = null
+    /** 界面是否在前台：决定下载完成后是否直接弹出安装提示。 */
+    private var appInForeground = false
+
+    init {
+        restorePendingDownload()
+    }
 
     val currentVersionName: String
         get() = runCatching {
@@ -137,8 +142,10 @@ class UpdateManager(context: Context) {
         if (_channel.value == newChannel) return
         prefs.edit().putString(KEY_CHANNEL, newChannel.storageValue).apply()
         _channel.value = newChannel
-        downloadJob?.cancel()
-        downloadJob = null
+        if (UpdateDownloadService.isRunning.get()) {
+            runCatching { UpdateDownloadService.cancel(appContext) }
+        }
+        clearPendingInfo()
         File(updateDir(), PART_FILE_NAME).delete()
         _state.value = UpdateUiState()
         checkForUpdates(manual = true)
@@ -207,46 +214,38 @@ class UpdateManager(context: Context) {
         _state.update { it.copy(dialogVisible = false) }
     }
 
-    /** 开始下载 APK，完成后自动尝试调起安装。 */
+    /** 启动前台服务下载 APK：息屏、切后台后仍可继续下载，并在通知栏显示进度。 */
     fun downloadUpdate() {
         val info = (_state.value.status as? UpdateStatus.Available)?.info ?: return
-        if (downloadJob?.isActive == true) return
-        downloadJob = scope.launch {
-            _state.update {
-                it.copy(
-                    status = UpdateStatus.Downloading(
-                        info = info,
-                        progress = 0f,
-                        downloadedBytes = 0L,
-                        totalBytes = info.sizeBytes,
-                    ),
-                    dialogVisible = true,
-                )
-            }
-            try {
-                withContext(Dispatchers.IO) { downloadApk(info) }
-                _state.update { it.copy(status = UpdateStatus.Downloaded(info)) }
-                installDownloadedUpdate()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val msg = e.message?.takeIf { it.isNotBlank() } ?: "未知错误"
-                // 下载半途失败时退出弹窗并提示，设置页中可点击重试
-                _state.update { it.copy(status = UpdateStatus.Failed(msg), dialogVisible = false) }
-                _messages.tryEmit("下载失败：$msg")
-            }
+        if (UpdateDownloadService.isRunning.get()) return
+        savePendingInfo(info)
+        _state.update {
+            it.copy(
+                status = UpdateStatus.Downloading(
+                    info = info,
+                    progress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = info.sizeBytes,
+                ),
+                dialogVisible = true,
+            )
+        }
+        val started = runCatching { UpdateDownloadService.start(appContext) }.isSuccess
+        if (!started) {
+            clearPendingInfo()
+            _state.update { it.copy(status = UpdateStatus.Available(info)) }
+            _messages.tryEmit("无法启动后台下载服务，请重试")
         }
     }
 
     /** 取消正在进行的下载。 */
     fun cancelDownload() {
-        val status = _state.value.status
-        if (status !is UpdateStatus.Downloading) return
-        downloadJob?.cancel()
-        downloadJob = null
-        File(updateDir(), PART_FILE_NAME).delete()
-        _state.update { it.copy(status = UpdateStatus.Available(status.info)) }
-        _messages.tryEmit("已取消下载")
+        if (_state.value.status !is UpdateStatus.Downloading) return
+        if (UpdateDownloadService.isRunning.get()) {
+            runCatching { UpdateDownloadService.cancel(appContext) }
+        } else {
+            onDownloadCancelled(pendingDownloadInfo())
+        }
     }
 
     /**
@@ -289,10 +288,87 @@ class UpdateManager(context: Context) {
         }
     }
 
-    /** 从系统设置返回应用时调用：如果用户已授予安装权限，自动继续安装。 */
+    /** 从系统设置或下载通知返回应用时调用：展示安装提示，已授权则自动继续安装。 */
     fun onAppResume() {
-        if (_state.value.status is UpdateStatus.NeedsPermission && canInstallPackages()) {
-            installDownloadedUpdate()
+        appInForeground = true
+        restorePendingDownload()
+        when (val status = _state.value.status) {
+            is UpdateStatus.NeedsPermission -> {
+                if (canInstallPackages()) {
+                    installDownloadedUpdate()
+                } else {
+                    _state.update { it.copy(dialogVisible = true) }
+                }
+            }
+            is UpdateStatus.Downloaded -> _state.update { it.copy(dialogVisible = true) }
+            else -> Unit
+        }
+    }
+
+    /** 应用退到后台时调用，用于判断下载完成是否需要弹窗。 */
+    fun onAppBackground() {
+        appInForeground = false
+    }
+
+    // ---------------------------------------------------------------------
+    // 下载服务回调（同包可见）
+    // ---------------------------------------------------------------------
+
+    internal fun pendingDownloadInfo(): UpdateInfo? = runCatching {
+        val raw = prefs.getString(KEY_PENDING_INFO, null) ?: return null
+        val json = JSONObject(raw)
+        UpdateInfo(
+            versionName = json.optString("versionName"),
+            releaseNotes = json.optString("releaseNotes"),
+            downloadUrl = json.optString("downloadUrl"),
+            releaseUrl = json.optString("releaseUrl"),
+            sizeBytes = json.optLong("sizeBytes"),
+            publishedAt = json.optString("publishedAt"),
+            sha256 = json.optString("sha256"),
+        ).takeIf { it.versionName.isNotBlank() && it.downloadUrl.isNotBlank() }
+    }.getOrNull()
+
+    internal fun onDownloadProgress(info: UpdateInfo, downloaded: Long, total: Long) {
+        val progress = if (total > 0L) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f
+        _state.update { current ->
+            val status = current.status
+            if (status is UpdateStatus.Downloading && status.info.versionName == info.versionName) {
+                current.copy(
+                    status = status.copy(
+                        progress = progress,
+                        downloadedBytes = downloaded,
+                        totalBytes = if (total > 0L) total else downloaded,
+                    )
+                )
+            } else current
+        }
+    }
+
+    internal fun onDownloadSucceeded(info: UpdateInfo) {
+        clearPendingInfo()
+        _state.update {
+            it.copy(
+                status = UpdateStatus.Downloaded(info),
+                dialogVisible = appInForeground,
+            )
+        }
+        _messages.tryEmit("新版本 v${info.versionName} 已下载完成，可点击通知或回到应用安装")
+    }
+
+    internal fun onDownloadFailed(info: UpdateInfo, e: Exception) {
+        clearPendingInfo()
+        File(updateDir(), PART_FILE_NAME).delete()
+        val msg = e.message?.takeIf { it.isNotBlank() } ?: "未知错误"
+        _state.update { it.copy(status = UpdateStatus.Failed(msg), dialogVisible = false) }
+        _messages.tryEmit("下载失败：$msg")
+    }
+
+    internal fun onDownloadCancelled(info: UpdateInfo?) {
+        clearPendingInfo()
+        File(updateDir(), PART_FILE_NAME).delete()
+        if (_state.value.status is UpdateStatus.Downloading && info != null) {
+            _state.update { it.copy(status = UpdateStatus.Available(info)) }
+            _messages.tryEmit("已取消下载")
         }
     }
 
@@ -464,27 +540,82 @@ class UpdateManager(context: Context) {
             ?.removePrefix("V")
             ?.takeIf { it.isNotBlank() && '-' in it }
 
-    private suspend fun downloadApk(info: UpdateInfo) {
-        val dir = updateDir()
-        val target = File(dir, APK_FILE_NAME)
-        val part = File(dir, PART_FILE_NAME)
-        if (part.exists()) part.delete()
-        if (target.exists()) target.delete()
+    /** 不可重试的下载错误（校验失败、文件内容不对等）。 */
+    private class NonRetryableDownloadException(message: String) : IOException(message)
 
-        // 带版本号的查询参数绕开代理 / CDN 对同名 debug-latest 资产的旧缓存
-        val downloadUrl = info.downloadUrl +
-            (if ('?' in info.downloadUrl) "&" else "?") + "v=${info.versionName}"
-        val conn = openConnection(downloadUrl, acceptJson = false)
+    /**
+     * 执行 APK 下载：带断点续传与失败重试，完成后校验 SHA256 与包名。
+     * 由前台服务在后台线程调用，因此息屏与切后台不会中断。
+     */
+    internal suspend fun performDownload(info: UpdateInfo, onProgress: (Long, Long) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val dir = updateDir()
+            val target = File(dir, APK_FILE_NAME)
+            val part = File(dir, PART_FILE_NAME)
+            if (target.exists() && isValidApk(target, info)) {
+                onProgress(target.length(), target.length())
+                return@withContext
+            }
+            if (target.exists()) target.delete()
+
+            // 带版本号的查询参数绕开代理 / CDN 对同名 debug-latest 资产的旧缓存
+            val downloadUrl = info.downloadUrl +
+                (if ('?' in info.downloadUrl) "&" else "?") + "v=${info.versionName}"
+
+            var lastError: IOException? = null
+            for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
+                var resumeFrom = if (part.exists()) part.length() else 0L
+                if (info.sizeBytes > 0L && resumeFrom >= info.sizeBytes) {
+                    part.delete()
+                    resumeFrom = 0L
+                }
+                try {
+                    val total = downloadChunk(downloadUrl, info, part, resumeFrom, onProgress)
+                    if (part.length() <= 0L) throw NonRetryableDownloadException("下载的文件为空")
+                    if (!isValidApk(part, info)) {
+                        part.delete()
+                        throw NonRetryableDownloadException("安装包校验失败，可能命中了旧缓存，请关闭加速器/代理后重试")
+                    }
+                    if (!part.renameTo(target)) throw IOException("保存安装包失败")
+                    onProgress(target.length(), if (total > 0L) total else target.length())
+                    return@withContext
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: NonRetryableDownloadException) {
+                    throw e
+                } catch (e: IOException) {
+                    lastError = e
+                    if (attempt < MAX_DOWNLOAD_ATTEMPTS) delay(800L * attempt)
+                }
+            }
+            throw lastError ?: IOException("下载失败")
+        }
+
+    private suspend fun downloadChunk(
+        downloadUrl: String,
+        info: UpdateInfo,
+        part: File,
+        resumeFrom: Long,
+        onProgress: (Long, Long) -> Unit,
+    ): Long {
+        val conn = openConnection(downloadUrl, acceptJson = false, readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS, resumeFrom = resumeFrom)
         try {
             val code = conn.responseCode
-            if (code !in 200..299) throw IOException("下载失败（HTTP $code）")
-            val total = conn.contentLengthLong.takeIf { it > 0L } ?: info.sizeBytes
+            if (code == 416) {
+                part.delete()
+                throw IOException("断点已失效，重新开始下载")
+            }
+            if (code !in 200..299) throw NonRetryableDownloadException("下载失败（HTTP $code）")
+            val append = code == 206 && resumeFrom > 0L
+            val contentLength = conn.contentLengthLong
+            val total = (if (append) resumeFrom + contentLength else contentLength)
+                .takeIf { it > 0L } ?: info.sizeBytes
 
-            conn.inputStream.use { input ->
-                FileOutputStream(part).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var downloaded = 0L
-                    var lastPercent = -1
+            FileOutputStream(part, append).use { output ->
+                conn.inputStream.use { input ->
+                    val buffer = ByteArray(32 * 1024)
+                    var downloaded = if (append) resumeFrom else 0L
+                    var lastPercent = -1L
                     var lastUpdateAt = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -492,65 +623,52 @@ class UpdateManager(context: Context) {
                         if (read == -1) break
                         output.write(buffer, 0, read)
                         downloaded += read
-                        val progress = if (total > 0L) {
-                            (downloaded.toFloat() / total).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                        val percent = (progress * 100).toInt()
+                        val percent = if (total > 0L) downloaded * 100 / total else -1L
                         val now = SystemClock.elapsedRealtime()
-                        if (percent != lastPercent || now - lastUpdateAt >= 250L) {
+                        if (percent != lastPercent || now - lastUpdateAt >= 300L) {
                             lastPercent = percent
                             lastUpdateAt = now
-                            _state.update { current ->
-                                val status = current.status
-                                if (status is UpdateStatus.Downloading) {
-                                    current.copy(
-                                        status = status.copy(
-                                            progress = progress,
-                                            downloadedBytes = downloaded,
-                                            totalBytes = if (total > 0L) total else downloaded,
-                                        )
-                                    )
-                                } else current
-                            }
+                            onProgress(downloaded, if (total > 0L) total else downloaded)
                         }
                     }
                     output.flush()
                 }
             }
-
-            if (part.length() <= 0L) throw IOException("下载的文件为空")
-            if (info.sha256.isNotEmpty() && !verifySha256(part, info.sha256)) {
-                throw IOException("安装包校验失败，可能命中了旧缓存，请关闭加速器/代理后重试")
-            }
-            @Suppress("DEPRECATION")
-            val archiveInfo = appContext.packageManager.getPackageArchiveInfo(part.absolutePath, 0)
-                ?: throw IOException("下载的文件不是有效的 APK 安装包")
-            if (archiveInfo.packageName != appContext.packageName) {
-                throw IOException("下载的安装包不属于本应用")
-            }
-            if (!part.renameTo(target)) throw IOException("保存安装包失败")
+            return total
         } finally {
             conn.disconnect()
-            if (part.exists()) part.delete()
         }
+    }
+
+    private fun isValidApk(file: File, info: UpdateInfo): Boolean {
+        if (file.length() <= 0L) return false
+        if (info.sha256.isNotEmpty() && !verifySha256(file, info.sha256)) return false
+        @Suppress("DEPRECATION")
+        val archiveInfo = appContext.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            ?: return false
+        return archiveInfo.packageName == appContext.packageName
     }
 
     private fun verifySha256(file: File, expected: String): Boolean = runCatching {
         HashUtils.sha256Hex(file).equals(expected, ignoreCase = true)
     }.getOrDefault(false)
 
-    private fun openConnection(rawUrl: String, acceptJson: Boolean): HttpURLConnection {
+    private fun openConnection(
+        rawUrl: String,
+        acceptJson: Boolean,
+        readTimeoutMs: Int = 30_000,
+        resumeFrom: Long = 0L,
+    ): HttpURLConnection {
         var current = URL(rawUrl)
         repeat(MAX_REDIRECTS) {
             val conn = (current.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
-                readTimeout = 30_000
+                readTimeout = readTimeoutMs
                 setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("User-Agent", "TabletMusicPlayer/${currentVersionName}")
+                if (resumeFrom > 0L) setRequestProperty("Range", "bytes=$resumeFrom-")
                 if (acceptJson) {
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
@@ -567,6 +685,49 @@ class UpdateManager(context: Context) {
             return conn
         }
         throw IOException("重定向次数过多")
+    }
+
+    private fun savePendingInfo(info: UpdateInfo) {
+        val json = JSONObject().apply {
+            put("versionName", info.versionName)
+            put("releaseNotes", info.releaseNotes)
+            put("downloadUrl", info.downloadUrl)
+            put("releaseUrl", info.releaseUrl)
+            put("sizeBytes", info.sizeBytes)
+            put("publishedAt", info.publishedAt)
+            put("sha256", info.sha256)
+        }
+        prefs.edit().putString(KEY_PENDING_INFO, json.toString()).apply()
+    }
+
+    private fun clearPendingInfo() {
+        prefs.edit().remove(KEY_PENDING_INFO).apply()
+    }
+
+    /** 进程重启后恢复未完成的下载状态：仍在执行则显示进度，已完成则等待安装，否则允许重试。 */
+    private fun restorePendingDownload() {
+        val info = pendingDownloadInfo() ?: return
+        if (UpdateDownloadService.isRunning.get()) {
+            if (_state.value.status is UpdateStatus.Idle) {
+                _state.value = UpdateUiState(
+                    UpdateStatus.Downloading(info, 0f, 0L, info.sizeBytes)
+                )
+            }
+            return
+        }
+        val apk = File(updateDir(), APK_FILE_NAME)
+        if (apk.exists() && isValidApk(apk, info)) {
+            if (_state.value.status is UpdateStatus.Idle) {
+                _state.value = UpdateUiState(UpdateStatus.Downloaded(info))
+            }
+        } else {
+            apk.delete()
+            File(updateDir(), PART_FILE_NAME).delete()
+            clearPendingInfo()
+            if (_state.value.status is UpdateStatus.Idle) {
+                _state.value = UpdateUiState(UpdateStatus.Available(info))
+            }
+        }
     }
 
     companion object {
@@ -587,9 +748,12 @@ class UpdateManager(context: Context) {
 
         private const val PREFS_NAME = "update_prefs"
         private const val KEY_CHANNEL = "channel"
+        private const val KEY_PENDING_INFO = "pending_download_info"
 
         private const val APK_FILE_NAME = "TabletMusicPlayer-update.apk"
         private const val PART_FILE_NAME = "$APK_FILE_NAME.part"
         private const val MAX_REDIRECTS = 5
+        private const val MAX_DOWNLOAD_ATTEMPTS = 3
+        private const val DOWNLOAD_READ_TIMEOUT_MS = 20_000
     }
 }

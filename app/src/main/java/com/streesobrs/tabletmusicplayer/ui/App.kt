@@ -182,7 +182,11 @@ fun TabletMusicApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) updateManager.onAppResume()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> updateManager.onAppResume()
+                Lifecycle.Event.ON_PAUSE -> updateManager.onAppBackground()
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

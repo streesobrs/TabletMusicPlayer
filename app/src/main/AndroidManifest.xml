@@ -11,8 +11,10 @@
     <!-- 后台播放前台服务 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- Android 13+ 展示播放通知需要 -->
+    <!-- Android 13+ 展示播放/下载通知需要 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 后台下载更新包的前台服务（Android 14+ dataSync 类型必需） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 系统均衡器音效设置 -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -67,6 +69,12 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- 应用内更新下载服务：息屏/后台继续下载 APK 并显示进度通知 -->
+        <service
+            android:name=".update.UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>
