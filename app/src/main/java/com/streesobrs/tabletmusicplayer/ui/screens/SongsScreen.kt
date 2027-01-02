@@ -1,5 +1,6 @@
 package com.streesobrs.tabletmusicplayer.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,17 +16,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,13 +68,17 @@ fun SongsScreen(
     onPlayAll: (List<Music>, Int, Boolean) -> Unit,
     onPlayNext: (Music) -> Unit,
     onAddToPlaylist: (Music) -> Unit,
+    onAddSongsToPlaylist: (List<Music>) -> Unit,
     onToggleFavorite: (Music) -> Unit,
     onShare: (Music) -> Unit,
     onRescan: () -> Unit,
+    onOpenFolders: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     val filtered = remember(songs, query, sortOrder) {
         val q = query.trim()
@@ -205,8 +217,80 @@ fun SongsScreen(
                         }
                     }
                 }
+                IconButton(onClick = onOpenFolders) {
+                    Icon(Icons.Rounded.Folder, contentDescription = "按文件夹浏览")
+                }
             }
             Spacer(Modifier.height(10.dp))
+
+            val selectedSongs = filtered.filter { it.id in selectedIds }
+            if (selectionMode) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val allSelected = filtered.isNotEmpty() && selectedSongs.size == filtered.size
+                        Checkbox(
+                            checked = allSelected,
+                            onCheckedChange = { checked ->
+                                selectedIds = if (checked) filtered.map { it.id }.toSet() else emptySet()
+                            },
+                        )
+                        Text(
+                            text = "已选 ${selectedSongs.size} 首",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            selectionMode = false
+                            selectedIds = emptySet()
+                        }) { Text("取消") }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                selectedSongs.filter { it.id !in favorites }.forEach { onToggleFavorite(it) }
+                                selectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedSongs.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Rounded.FavoriteBorder, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("收藏", maxLines = 1, softWrap = false)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                selectedSongs.asReversed().forEach { onPlayNext(it) }
+                                selectionMode = false
+                                selectedIds = emptySet()
+                            },
+                            enabled = selectedSongs.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Rounded.QueuePlayNext, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("下一首播放", maxLines = 1, softWrap = false)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val list = selectedSongs
+                                selectionMode = false
+                                selectedIds = emptySet()
+                                if (list.isNotEmpty()) onAddSongsToPlaylist(list)
+                            },
+                            enabled = selectedSongs.isNotEmpty(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("添加到歌单", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
         }
 
         when {
@@ -245,19 +329,47 @@ fun SongsScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     itemsIndexed(filtered, key = { _, song -> song.id }) { index, song ->
-                        SongRow(
-                            song = song,
-                            index = index + 1,
-                            isCurrent = playerState.current?.id == song.id,
-                            isPlaying = playerState.isPlaying && playerState.current?.id == song.id,
-                            isFavorite = song.id in favorites,
-                            onClick = { onPlayAll(filtered, index, false) },
-                            onPlay = { onPlayAll(filtered, index, false) },
-                            onPlayNext = { onPlayNext(song) },
-                            onAddToPlaylist = { onAddToPlaylist(song) },
-                            onToggleFavorite = { onToggleFavorite(song) },
-                            onShare = { onShare(song) },
-                        )
+                        val selected = selectionMode && song.id in selectedIds
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (selectionMode) {
+                                Checkbox(
+                                    checked = selected,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) selectedIds + song.id else selectedIds - song.id
+                                    },
+                                )
+                            }
+                            SongRow(
+                                song = song,
+                                modifier = Modifier.weight(1f),
+                                index = if (selectionMode) null else index + 1,
+                                isCurrent = playerState.current?.id == song.id,
+                                isPlaying = playerState.isPlaying && playerState.current?.id == song.id,
+                                isFavorite = song.id in favorites,
+                                selected = selected,
+                                onLongClick = {
+                                    if (!selectionMode) {
+                                        selectionMode = true
+                                        selectedIds = setOf(song.id)
+                                    }
+                                },
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedIds = if (selected) selectedIds - song.id else selectedIds + song.id
+                                    } else {
+                                        onPlayAll(filtered, index, false)
+                                    }
+                                },
+                                onPlay = { onPlayAll(filtered, index, false) },
+                                onPlayNext = { onPlayNext(song) },
+                                onAddToPlaylist = { onAddToPlaylist(song) },
+                                onToggleFavorite = { onToggleFavorite(song) },
+                                onShare = { onShare(song) },
+                            )
+                        }
                     }
                 }
             }

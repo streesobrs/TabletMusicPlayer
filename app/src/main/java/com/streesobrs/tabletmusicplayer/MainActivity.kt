@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
     private val updateManager get() = app.updateManager
     private val lyricsRepository get() = app.lyricsRepository
     private val settings get() = app.settings
+    private val playStatsRepository get() = app.playStatsRepository
 
     private var permissionGranted by mutableStateOf(false)
     private var pendingLrcSongId: Long? = null
@@ -55,18 +56,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by settings.themeMode.collectAsStateWithLifecycle()
             val dynamicColor by settings.dynamicColor.collectAsStateWithLifecycle()
+            val pureBlackDark by settings.pureBlackDark.collectAsStateWithLifecycle()
             val darkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            TabletMusicTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
+            TabletMusicTheme(darkTheme = darkTheme, dynamicColor = dynamicColor, pureBlackDark = pureBlackDark) {
                 TabletMusicApp(
                     repository = repository,
                     playerManager = playerManager,
                     updateManager = updateManager,
                     lyricsRepository = lyricsRepository,
                     settings = settings,
+                    playStatsRepository = playStatsRepository,
                     hasPermission = permissionGranted,
                     onRequestPermission = { requestPermissions() },
                     onPickLrc = { songId ->

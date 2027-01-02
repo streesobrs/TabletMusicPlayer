@@ -16,5 +16,6 @@ data class Music(
     val year: Int,
     val dateAdded: Long,
     val format: String,
-    val uri: String
+    val uri: String,
+    val relativePath: String = "",
 )

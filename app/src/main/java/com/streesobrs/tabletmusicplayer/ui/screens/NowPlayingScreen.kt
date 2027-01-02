@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import com.streesobrs.tabletmusicplayer.data.LyricsAlignment
 import com.streesobrs.tabletmusicplayer.data.model.Music
 import com.streesobrs.tabletmusicplayer.playback.EqualizerState
 import com.streesobrs.tabletmusicplayer.playback.PlayerState
@@ -111,6 +113,9 @@ fun NowPlayingScreen(
     onShare: (Music) -> Unit,
     onJumpTo: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onClearQueue: () -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    onCycleAbRepeat: () -> Unit = {},
     onSetSleepTimerMinutes: (Long) -> Unit,
     onSetSleepTimerUntilEndOfSong: () -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -125,6 +130,10 @@ fun NowPlayingScreen(
     onEqualizerBand: (Int, Int) -> Unit = { _, _ -> },
     onEqualizerEnabled: (Boolean) -> Unit = {},
     lyricsTextScale: Float = 1f,
+    lyricsOffsetMs: Int = 0,
+    onLyricsOffsetChange: ((Int) -> Unit)? = null,
+    lyricsAlignment: LyricsAlignment = LyricsAlignment.CENTER,
+    lyricsSpacingFactor: Float = 1f,
     embedded: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -237,6 +246,10 @@ fun NowPlayingScreen(
                         onClearCustomLrc = onClearCustomLrc,
                         onBack = { showLyrics = false },
                         textScale = lyricsTextScale,
+                        offsetMs = lyricsOffsetMs,
+                        alignment = lyricsAlignment,
+                        spacingFactor = lyricsSpacingFactor,
+                        onOffsetChange = onLyricsOffsetChange,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else if (wide) {
@@ -269,6 +282,7 @@ fun NowPlayingScreen(
                             modifier = Modifier.weight(1f),
                             wide = true,
                             lyrics = lyrics,
+                            lyricsOffsetMs = lyricsOffsetMs,
                             onOpenLyrics = { showLyrics = true },
                             song = song,
                             state = state,
@@ -281,6 +295,7 @@ fun NowPlayingScreen(
                             onSeek = onSeek,
                             onToggleShuffle = onToggleShuffle,
                             onCycleRepeat = onCycleRepeat,
+                            onCycleAbRepeat = onCycleAbRepeat,
                             onToggleFavorite = { onToggleFavorite(song) },
                             onAddToPlaylist = { onAddToPlaylist(song) },
                             onShare = { onShare(song) },
@@ -312,6 +327,7 @@ fun NowPlayingScreen(
                         Spacer(Modifier.height(24.dp))
                         NowPlayingDetails(
                             modifier = Modifier.fillMaxWidth(),
+                            lyricsOffsetMs = lyricsOffsetMs,
                             song = song,
                             state = state,
                             isFavorite = song.id in favorites,
@@ -323,6 +339,7 @@ fun NowPlayingScreen(
                             onSeek = onSeek,
                             onToggleShuffle = onToggleShuffle,
                             onCycleRepeat = onCycleRepeat,
+                            onCycleAbRepeat = onCycleAbRepeat,
                             onToggleFavorite = { onToggleFavorite(song) },
                             onAddToPlaylist = { onAddToPlaylist(song) },
                             onShare = { onShare(song) },
@@ -345,6 +362,8 @@ fun NowPlayingScreen(
                     showQueue = false
                 },
                 onRemove = onRemoveFromQueue,
+                onClear = onClearQueue,
+                onMove = onMoveQueueItem,
             )
         }
         if (showSleepTimer) {
@@ -389,6 +408,7 @@ private fun NowPlayingDetails(
     onSeek: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onCycleAbRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onShare: () -> Unit,
@@ -397,6 +417,7 @@ private fun NowPlayingDetails(
     onOpenEqualizer: () -> Unit,
     wide: Boolean = false,
     lyrics: Lyrics? = null,
+    lyricsOffsetMs: Int = 0,
     onOpenLyrics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -437,6 +458,7 @@ private fun NowPlayingDetails(
             LyricsPreview(
                 lyrics = lyrics,
                 positionMs = state.positionMs,
+                offsetMs = lyricsOffsetMs,
                 onOpenLyrics = onOpenLyrics,
             )
             Spacer(Modifier.height(24.dp))
@@ -535,7 +557,8 @@ private fun NowPlayingDetails(
 
         val timer = state.sleepTimer
         val speedCustom = kotlin.math.abs(state.playbackSpeed - 1f) > 0.01f
-        if (timer != null || speedCustom) {
+        val abActive = state.abStartMs != null
+        if (timer != null || speedCustom || abActive) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -551,7 +574,7 @@ private fun NowPlayingDetails(
                     Spacer(Modifier.width(4.dp))
                     Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                if (timer != null && speedCustom) {
+                if (timer != null && (speedCustom || abActive)) {
                     Text("  ·  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (speedCustom) {
@@ -562,6 +585,19 @@ private fun NowPlayingDetails(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+                if (speedCustom && abActive) {
+                    Text("  ·  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (abActive) {
+                    val start = state.abStartMs
+                    val end = state.abEndMs
+                    val text = if (start != null && end != null) {
+                        "A-B · ${MusicUtils.formatDuration(start)} - ${MusicUtils.formatDuration(end)}"
+                    } else {
+                        "A-B · 已设 A 点，等待 B 点"
+                    }
+                    Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -585,6 +621,17 @@ private fun NowPlayingDetails(
                 Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("倍速")
+            }
+            TextButton(onClick = onCycleAbRepeat, colors = actionColors) {
+                Icon(Icons.Rounded.Repeat, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    when {
+                        state.abEndMs != null -> "取消 A-B"
+                        state.abStartMs != null -> "设置 B 点"
+                        else -> "A-B 重复"
+                    }
+                )
             }
             TextButton(onClick = onOpenEqualizer, colors = actionColors) {
                 Icon(Icons.Rounded.Equalizer, null, Modifier.size(18.dp))
@@ -610,10 +657,14 @@ private fun NowPlayingDetails(
 private fun LyricsPreview(
     lyrics: Lyrics?,
     positionMs: Long,
+    offsetMs: Int,
     onOpenLyrics: () -> Unit,
 ) {
-    val activeIndex = lyrics?.activeIndex(positionMs) ?: -1
-    val current = lyrics?.lines?.getOrNull(activeIndex)?.text.orEmpty()
+    val effectivePosition = (positionMs + offsetMs).coerceAtLeast(0L)
+    val activeIndex = lyrics?.activeIndex(effectivePosition) ?: -1
+    val activeLine = lyrics?.lines?.getOrNull(activeIndex)
+    val current = activeLine?.text.orEmpty()
+    val translation = activeLine?.translation.orEmpty()
     val next = lyrics?.lines?.getOrNull(activeIndex + 1)?.text.orEmpty()
     val hasLyrics = current.isNotBlank() || next.isNotBlank()
 
@@ -634,6 +685,16 @@ private fun LyricsPreview(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (translation.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = translation,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (next.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -670,6 +731,8 @@ private fun QueueSheet(
     onDismiss: () -> Unit,
     onJumpTo: (Int) -> Unit,
     onRemove: (Int) -> Unit,
+    onClear: () -> Unit,
+    onMove: (Int, Int) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -693,6 +756,9 @@ private fun QueueSheet(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
+                if (state.queue.isNotEmpty()) {
+                    TextButton(onClick = onClear) { Text("清空") }
+                }
                 Text(
                     text = "${state.queue.size} 首",
                     style = MaterialTheme.typography.labelMedium,
@@ -759,8 +825,33 @@ private fun QueueSheet(
                                 )
                             }
                             IconButton(
+                                onClick = { onMove(index, index - 1) },
+                                enabled = index > 0,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = "上移",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onMove(index, index + 1) },
+                                enabled = index < state.queue.lastIndex,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "下移",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
                                 onClick = { onRemove(index) },
                                 enabled = state.queue.size > 1,
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,

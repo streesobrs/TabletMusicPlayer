@@ -39,7 +39,10 @@ object MusicUtils {
      * 通过 MediaStore 查询设备上的音频文件。
      * 只读公开的媒体列，不使用已废弃的 DATA 列，兼容 Android 10+ 分区存储。
      */
-    fun queryDeviceMusic(contentResolver: ContentResolver): List<Music> {
+    fun queryDeviceMusic(
+        contentResolver: ContentResolver,
+        minDurationMs: Long = MIN_DURATION_MS,
+    ): List<Music> {
         val result = mutableListOf<Music>()
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -64,7 +67,7 @@ object MusicUtils {
             "${MediaStore.Audio.Media.IS_PODCAST} = 0 AND " +
             "${MediaStore.Audio.Media.IS_AUDIOBOOK} = 0 AND " +
             "${MediaStore.Audio.Media.DURATION} >= ?"
-        val selectionArgs = arrayOf(MIN_DURATION_MS.toString())
+        val selectionArgs = arrayOf(minDurationMs.coerceAtLeast(0L).toString())
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
         val cursor: Cursor? = try {
@@ -101,9 +104,10 @@ object MusicUtils {
                 val rawAlbum = c.getString(albumIndex)
                 val displayName = c.getString(nameIndex).orEmpty()
 
+                val relativePath = c.getString(relativePathIndex).orEmpty()
                 // 排除通话录音、录音机、语音备忘录等非音乐音频
                 if (AudioFilter.isRecording(
-                        relativePath = c.getString(relativePathIndex),
+                        relativePath = relativePath,
                         album = rawAlbum,
                         displayName = displayName,
                         mimeType = c.getString(mimeIndex),
@@ -129,7 +133,8 @@ object MusicUtils {
                         format = displayName.substringAfterLast('.', "").uppercase(Locale.US),
                         uri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id
-                        ).toString()
+                        ).toString(),
+                        relativePath = relativePath,
                     )
                 )
             }

@@ -1,7 +1,11 @@
 package com.streesobrs.tabletmusicplayer.util
 
-/** 一行带时间戳的歌词 */
-data class LyricLine(val timeMs: Long, val text: String)
+/** 一行带时间戳的歌词，translation 为同一时间戳的第二行（双语歌词翻译） */
+data class LyricLine(
+    val timeMs: Long,
+    val text: String,
+    val translation: String? = null,
+)
 
 /** 解析后的歌词结果：支持 LRC 时间轴，也兼容无时间戳的纯文本歌词 */
 data class Lyrics(
@@ -85,9 +89,22 @@ object LrcParser {
 
         val offset = metadata["offset"]?.toLongOrNull() ?: 0L
         val lines = if (hasTimeTag) {
-            entries
+            val sorted = entries
                 .map { it.copy(timeMs = (it.timeMs + offset).coerceAtLeast(0L)) }
-                .sortedWith(compareBy<LyricLine> { it.timeMs }.thenBy { it.text })
+                .sortedBy { it.timeMs }
+            // 同一时间戳出现两行时，第二行作为翻译（常见于双语 LRC）
+            val merged = mutableListOf<LyricLine>()
+            sorted.forEach { line ->
+                val last = merged.lastOrNull()
+                if (last != null && last.timeMs == line.timeMs) {
+                    if (last.translation == null && line.text.isNotBlank()) {
+                        merged[merged.lastIndex] = last.copy(translation = line.text)
+                    }
+                } else {
+                    merged += line
+                }
+            }
+            merged
         } else {
             listOf(LyricLine(0L, text.trim()))
         }

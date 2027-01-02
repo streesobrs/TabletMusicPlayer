@@ -61,4 +61,31 @@ class LrcParserTest {
         assertTrue(LrcParser.parse("  \n ").isEmpty)
         assertEquals(-1, LrcParser.parse("").activeIndex(0L))
     }
+
+    @Test
+    fun `merges same timestamp second line as translation`() {
+        val raw = """
+            [00:01.00]Hello world
+            [00:01.00]你好世界
+            [00:05.00]Second line
+            [00:09.00]Third line
+            [00:09.00]第三句
+        """.trimIndent()
+        val lyrics = LrcParser.parse(raw)
+        assertEquals(3, lyrics.lines.size)
+        assertEquals("Hello world", lyrics.lines[0].text)
+        assertEquals("你好世界", lyrics.lines[0].translation)
+        assertEquals("Second line", lyrics.lines[1].text)
+        assertEquals(null, lyrics.lines[1].translation)
+        assertEquals("Third line", lyrics.lines[2].text)
+        assertEquals("第三句", lyrics.lines[2].translation)
+    }
+
+    @Test
+    fun `three lines at same timestamp keep first two only`() {
+        val lyrics = LrcParser.parse("[00:02.00]A\n[00:02.00]B\n[00:02.00]C")
+        assertEquals(1, lyrics.lines.size)
+        assertEquals("A", lyrics.lines[0].text)
+        assertEquals("B", lyrics.lines[0].translation)
+    }
 }

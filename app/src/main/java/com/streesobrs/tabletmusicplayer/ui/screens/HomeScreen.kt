@@ -26,7 +26,10 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +78,7 @@ fun HomeScreen(
     onNavigateArtists: () -> Unit,
     onNavigatePlaylists: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onOpenSearch: () -> Unit,
     onRescan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -98,6 +102,13 @@ fun HomeScreen(
                         text = "共 ${songs.size} 首歌曲 · ${albums.size} 张专辑 · ${artists.size} 位歌手",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onOpenSearch) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "全局搜索",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

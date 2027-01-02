@@ -1,8 +1,13 @@
 package com.streesobrs.tabletmusicplayer.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,10 +28,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
@@ -36,7 +48,11 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TextFields
@@ -70,7 +86,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.streesobrs.tabletmusicplayer.data.LyricsAlignment
+import com.streesobrs.tabletmusicplayer.data.LyricsSpacing
 import com.streesobrs.tabletmusicplayer.data.LyricsTextSize
+import com.streesobrs.tabletmusicplayer.data.ScanMinDuration
 import com.streesobrs.tabletmusicplayer.data.ThemeMode
 import com.streesobrs.tabletmusicplayer.playback.EqualizerState
 import com.streesobrs.tabletmusicplayer.playback.PlayerState
@@ -81,6 +100,7 @@ import com.streesobrs.tabletmusicplayer.update.UpdateChannel
 import com.streesobrs.tabletmusicplayer.update.UpdateStatus
 import com.streesobrs.tabletmusicplayer.update.UpdateUiState
 import com.streesobrs.tabletmusicplayer.util.MusicUtils
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -117,6 +137,28 @@ fun SettingsScreen(
     onSetDynamicColor: (Boolean) -> Unit,
     onSelectLyricsTextSize: (LyricsTextSize) -> Unit,
     onOpenFeedback: () -> Unit,
+    statsSubtitle: String,
+    onOpenListeningStats: () -> Unit,
+    onOpenFolders: () -> Unit,
+    onOpenGlobalSearch: () -> Unit,
+    pureBlackDark: Boolean,
+    onSetPureBlackDark: (Boolean) -> Unit,
+    restoreLastSession: Boolean,
+    onSetRestoreLastSession: (Boolean) -> Unit,
+    fadeInOut: Boolean,
+    onSetFadeInOut: (Boolean) -> Unit,
+    lyricsAlignment: LyricsAlignment,
+    onSelectLyricsAlignment: (LyricsAlignment) -> Unit,
+    lyricsSpacing: LyricsSpacing,
+    onSelectLyricsSpacing: (LyricsSpacing) -> Unit,
+    lyricsOffsetMs: Int,
+    onLyricsOffsetChange: (Int) -> Unit,
+    scanMinDuration: ScanMinDuration,
+    onSelectScanMinDuration: (ScanMinDuration) -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onExportM3u: () -> Unit,
+    onImportM3u: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -140,6 +182,10 @@ fun SettingsScreen(
     var showChannelDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLyricsSizeDialog by remember { mutableStateOf(false) }
+    var showLyricsAlignDialog by remember { mutableStateOf(false) }
+    var showLyricsSpacingDialog by remember { mutableStateOf(false) }
+    var showLyricsOffsetDialog by remember { mutableStateOf(false) }
+    var showScanDurationDialog by remember { mutableStateOf(false) }
     var showClearRecentDialog by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
@@ -159,6 +205,38 @@ fun SettingsScreen(
             runCatching { context.startActivity(intent) }.isSuccess
         }
         if (!started) onMessage("无法打开系统通知设置")
+    }
+
+    val rootPath = remember { externalStorageRootPath() }
+    val appFilesPath = remember {
+        context.getExternalFilesDir(null)?.absolutePath
+            ?: "Android/data/${context.packageName}/files"
+    }
+    val openFolder = { docId: String, label: String ->
+        if (!openStorageFolder(context, docId)) {
+            onMessage("无法打开系统文件管理器，请手动前往「$label」")
+        }
+    }
+    val openAppFilesFolder = {
+        val dir = context.getExternalFilesDir(null)
+        val docId = dir?.let { externalDocIdFor(it.absolutePath, rootPath) }
+        if (dir == null) {
+            onMessage("当前设备没有可用的应用专属目录")
+        } else if (docId != null && tryOpenDocumentDir(context, docId)) {
+            // 已打开系统文件管理器
+        } else {
+            copyPathToClipboard(context, dir.absolutePath)
+            onMessage("已复制应用专属目录路径：${dir.absolutePath}")
+        }
+    }
+    val openAppStorageSettings = {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isFailure) {
+            onMessage("无法打开系统应用设置")
+        }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -198,13 +276,21 @@ fun SettingsScreen(
                                 artistsCount = artistsCount,
                                 recentCount = recentCount,
                                 isLoading = isLoading,
+                                scanMinDuration = scanMinDuration,
                                 onRescan = onRescan,
                                 onAskClearRecent = { showClearRecentDialog = true },
+                                onOpenFolders = onOpenFolders,
+                                onOpenGlobalSearch = onOpenGlobalSearch,
+                                onOpenScanDuration = { showScanDurationDialog = true },
                             )
                             Spacer(Modifier.height(14.dp))
                             PlaybackSection(
                                 playerState = playerState,
                                 equalizerState = equalizerState,
+                                fadeInOut = fadeInOut,
+                                onSetFadeInOut = onSetFadeInOut,
+                                restoreLastSession = restoreLastSession,
+                                onSetRestoreLastSession = onSetRestoreLastSession,
                                 onOpenSpeed = { showSpeed = true },
                                 onOpenSleepTimer = { showSleepTimer = true },
                                 onOpenEqualizer = { showEqualizer = true },
@@ -212,7 +298,35 @@ fun SettingsScreen(
                             Spacer(Modifier.height(14.dp))
                             LyricsSection(
                                 lyricsTextSize = lyricsTextSize,
+                                lyricsAlignment = lyricsAlignment,
+                                lyricsSpacing = lyricsSpacing,
+                                lyricsOffsetMs = lyricsOffsetMs,
                                 onOpenLyricsSize = { showLyricsSizeDialog = true },
+                                onOpenLyricsAlign = { showLyricsAlignDialog = true },
+                                onOpenLyricsSpacing = { showLyricsSpacingDialog = true },
+                                onOpenLyricsOffset = { showLyricsOffsetDialog = true },
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            StorageSection(
+                                rootPath = rootPath,
+                                appFilesPath = appFilesPath,
+                                onOpenMusicFolder = { openFolder("primary:Music", "Music") },
+                                onOpenDownloadFolder = { openFolder("primary:Download", "Download") },
+                                onOpenRootFolder = { openFolder("primary:", "内部存储") },
+                                onOpenAppFiles = openAppFilesFolder,
+                                onOpenAppStorage = openAppStorageSettings,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            StatsSection(
+                                statsSubtitle = statsSubtitle,
+                                onOpenListeningStats = onOpenListeningStats,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            DataSection(
+                                onExportBackup = onExportBackup,
+                                onImportBackup = onImportBackup,
+                                onExportM3u = onExportM3u,
+                                onImportM3u = onImportM3u,
                             )
                         }
                         Column(Modifier.weight(1f)) {
@@ -220,8 +334,10 @@ fun SettingsScreen(
                                 themeMode = themeMode,
                                 dynamicColor = dynamicColor,
                                 dynamicColorSupported = dynamicColorSupported,
+                                pureBlackDark = pureBlackDark,
                                 onOpenTheme = { showThemeDialog = true },
                                 onSetDynamicColor = onSetDynamicColor,
+                                onSetPureBlackDark = onSetPureBlackDark,
                             )
                             Spacer(Modifier.height(14.dp))
                             FeedbackSection(onOpenFeedback = onOpenFeedback)
@@ -247,13 +363,21 @@ fun SettingsScreen(
                         artistsCount = artistsCount,
                         recentCount = recentCount,
                         isLoading = isLoading,
+                        scanMinDuration = scanMinDuration,
                         onRescan = onRescan,
                         onAskClearRecent = { showClearRecentDialog = true },
+                        onOpenFolders = onOpenFolders,
+                        onOpenGlobalSearch = onOpenGlobalSearch,
+                        onOpenScanDuration = { showScanDurationDialog = true },
                     )
                     Spacer(Modifier.height(14.dp))
                     PlaybackSection(
                         playerState = playerState,
                         equalizerState = equalizerState,
+                        fadeInOut = fadeInOut,
+                        onSetFadeInOut = onSetFadeInOut,
+                        restoreLastSession = restoreLastSession,
+                        onSetRestoreLastSession = onSetRestoreLastSession,
                         onOpenSpeed = { showSpeed = true },
                         onOpenSleepTimer = { showSleepTimer = true },
                         onOpenEqualizer = { showEqualizer = true },
@@ -261,15 +385,45 @@ fun SettingsScreen(
                     Spacer(Modifier.height(14.dp))
                     LyricsSection(
                         lyricsTextSize = lyricsTextSize,
+                        lyricsAlignment = lyricsAlignment,
+                        lyricsSpacing = lyricsSpacing,
+                        lyricsOffsetMs = lyricsOffsetMs,
                         onOpenLyricsSize = { showLyricsSizeDialog = true },
+                        onOpenLyricsAlign = { showLyricsAlignDialog = true },
+                        onOpenLyricsSpacing = { showLyricsSpacingDialog = true },
+                        onOpenLyricsOffset = { showLyricsOffsetDialog = true },
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    StorageSection(
+                        rootPath = rootPath,
+                        appFilesPath = appFilesPath,
+                        onOpenMusicFolder = { openFolder("primary:Music", "Music") },
+                        onOpenDownloadFolder = { openFolder("primary:Download", "Download") },
+                        onOpenRootFolder = { openFolder("primary:", "内部存储") },
+                        onOpenAppFiles = openAppFilesFolder,
+                        onOpenAppStorage = openAppStorageSettings,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    StatsSection(
+                        statsSubtitle = statsSubtitle,
+                        onOpenListeningStats = onOpenListeningStats,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    DataSection(
+                        onExportBackup = onExportBackup,
+                        onImportBackup = onImportBackup,
+                        onExportM3u = onExportM3u,
+                        onImportM3u = onImportM3u,
                     )
                     Spacer(Modifier.height(14.dp))
                     AppearanceSection(
                         themeMode = themeMode,
                         dynamicColor = dynamicColor,
                         dynamicColorSupported = dynamicColorSupported,
+                        pureBlackDark = pureBlackDark,
                         onOpenTheme = { showThemeDialog = true },
                         onSetDynamicColor = onSetDynamicColor,
+                        onSetPureBlackDark = onSetPureBlackDark,
                     )
                     Spacer(Modifier.height(14.dp))
                     FeedbackSection(onOpenFeedback = onOpenFeedback)
@@ -347,6 +501,103 @@ fun SettingsScreen(
                 onSelectLyricsTextSize(size)
             },
             onDismiss = { showLyricsSizeDialog = false },
+        )
+    }
+
+    if (showLyricsAlignDialog) {
+        SingleChoiceDialog(
+            title = "歌词对齐方式",
+            options = LyricsAlignment.entries.map { option ->
+                ChoiceOption(
+                    value = option,
+                    label = option.label,
+                    summary = when (option) {
+                        LyricsAlignment.LEFT -> "歌词从左侧开始排布，适合长句较多的歌曲"
+                        LyricsAlignment.CENTER -> "歌词居中显示，默认样式"
+                    },
+                )
+            },
+            selected = lyricsAlignment,
+            note = "调整后歌词页立即生效。",
+            onSelect = { alignment ->
+                showLyricsAlignDialog = false
+                onSelectLyricsAlignment(alignment)
+            },
+            onDismiss = { showLyricsAlignDialog = false },
+        )
+    }
+
+    if (showLyricsSpacingDialog) {
+        SingleChoiceDialog(
+            title = "歌词行距",
+            options = LyricsSpacing.entries.map { option ->
+                ChoiceOption(
+                    value = option,
+                    label = option.label,
+                    summary = when (option) {
+                        LyricsSpacing.COMPACT -> "一屏显示更多行歌词"
+                        LyricsSpacing.NORMAL -> "默认行距"
+                        LyricsSpacing.LOOSE -> "歌词之间留出更大间隔，适合看歌词跟唱"
+                    },
+                )
+            },
+            selected = lyricsSpacing,
+            note = "调整后歌词页立即生效。",
+            onSelect = { spacing ->
+                showLyricsSpacingDialog = false
+                onSelectLyricsSpacing(spacing)
+            },
+            onDismiss = { showLyricsSpacingDialog = false },
+        )
+    }
+
+    if (showLyricsOffsetDialog) {
+        AlertDialog(
+            onDismissRequest = { showLyricsOffsetDialog = false },
+            title = { Text("歌词偏移") },
+            text = {
+                Column {
+                    Text(
+                        text = "当前偏移 ${formatLyricsOffsetText(lyricsOffsetMs)}",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "歌词比声音慢时增加偏移，比声音快时减小偏移；也可以在歌词页直接点按 ±0.5 秒微调。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { onLyricsOffsetChange(lyricsOffsetMs - 500) }) { Text("-0.5s") }
+                        TextButton(onClick = { onLyricsOffsetChange(0) }) { Text("归零") }
+                        TextButton(onClick = { onLyricsOffsetChange(lyricsOffsetMs + 500) }) { Text("+0.5s") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLyricsOffsetDialog = false }) { Text("完成") }
+            },
+        )
+    }
+
+    if (showScanDurationDialog) {
+        SingleChoiceDialog(
+            title = "扫描最短时长",
+            options = ScanMinDuration.entries.map { option ->
+                ChoiceOption(
+                    value = option,
+                    label = option.label,
+                    summary = option.summary,
+                )
+            },
+            selected = scanMinDuration,
+            note = "修改后会重新扫描音乐库；短于所选时长的音频不会出现在歌曲列表中。",
+            onSelect = { duration ->
+                showScanDurationDialog = false
+                onSelectScanMinDuration(duration)
+            },
+            onDismiss = { showScanDurationDialog = false },
         )
     }
 
@@ -523,8 +774,12 @@ private fun LibrarySection(
     artistsCount: Int,
     recentCount: Int,
     isLoading: Boolean,
+    scanMinDuration: ScanMinDuration,
     onRescan: () -> Unit,
     onAskClearRecent: () -> Unit,
+    onOpenFolders: () -> Unit,
+    onOpenGlobalSearch: () -> Unit,
+    onOpenScanDuration: () -> Unit,
 ) {
     Column {
         SectionLabel("音乐库")
@@ -537,6 +792,28 @@ private fun LibrarySection(
                 trailing = if (isLoading) {
                     { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
                 } else null,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Folder,
+                title = "按文件夹浏览",
+                subtitle = "按歌曲所在目录归类浏览本地音乐",
+                onClick = onOpenFolders,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Search,
+                title = "全局搜索",
+                subtitle = "同时搜索歌曲、专辑、歌手与歌单",
+                onClick = onOpenGlobalSearch,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.SdStorage,
+                title = "扫描最短时长",
+                subtitle = "忽略短于 ${scanMinDuration.label} 的音频，过滤提示音与语音备忘录",
+                onClick = onOpenScanDuration,
+                trailingText = scanMinDuration.label,
             )
             SettingDivider()
             SettingRow(
@@ -556,6 +833,10 @@ private fun LibrarySection(
 private fun PlaybackSection(
     playerState: PlayerState,
     equalizerState: EqualizerState,
+    fadeInOut: Boolean,
+    onSetFadeInOut: (Boolean) -> Unit,
+    restoreLastSession: Boolean,
+    onSetRestoreLastSession: (Boolean) -> Unit,
     onOpenSpeed: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -605,6 +886,34 @@ private fun PlaybackSection(
                 title = "后台播放",
                 subtitle = "支持通知栏、锁屏与耳机按键控制，切换应用后音乐继续播放",
             )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.SwapHoriz,
+                title = "淡入淡出",
+                subtitle = "开始播放与暂停时平滑过渡音量，避免突兀切换",
+                onClick = { onSetFadeInOut(!fadeInOut) },
+                showChevron = false,
+                trailing = {
+                    Switch(
+                        checked = fadeInOut,
+                        onCheckedChange = onSetFadeInOut,
+                    )
+                },
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.History,
+                title = "启动恢复上次播放",
+                subtitle = "重新打开应用时恢复上次的播放队列、歌曲与进度（不会自动播放）",
+                onClick = { onSetRestoreLastSession(!restoreLastSession) },
+                showChevron = false,
+                trailing = {
+                    Switch(
+                        checked = restoreLastSession,
+                        onCheckedChange = onSetRestoreLastSession,
+                    )
+                },
+            )
         }
     }
 }
@@ -612,7 +921,13 @@ private fun PlaybackSection(
 @Composable
 private fun LyricsSection(
     lyricsTextSize: LyricsTextSize,
+    lyricsAlignment: LyricsAlignment,
+    lyricsSpacing: LyricsSpacing,
+    lyricsOffsetMs: Int,
     onOpenLyricsSize: () -> Unit,
+    onOpenLyricsAlign: () -> Unit,
+    onOpenLyricsSpacing: () -> Unit,
+    onOpenLyricsOffset: () -> Unit,
 ) {
     Column {
         SectionLabel("歌词")
@@ -627,8 +942,142 @@ private fun LyricsSection(
             SettingDivider()
             SettingRow(
                 icon = Icons.Rounded.Lyrics,
+                title = "对齐方式",
+                subtitle = "当前：${lyricsAlignment.label}",
+                onClick = onOpenLyricsAlign,
+                trailingText = lyricsAlignment.label,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Lyrics,
+                title = "行距",
+                subtitle = "当前：${lyricsSpacing.label}",
+                onClick = onOpenLyricsSpacing,
+                trailingText = lyricsSpacing.label,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Timer,
+                title = "歌词偏移",
+                subtitle = "当歌词与声音不同步时微调（±0.5 秒）",
+                onClick = onOpenLyricsOffset,
+                trailingText = formatLyricsOffsetText(lyricsOffsetMs),
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Lyrics,
                 title = "歌词来源",
-                subtitle = "优先使用手动关联的 .lrc，其次是音频内嵌歌词，最后自动匹配同目录同名 .lrc",
+                subtitle = "优先使用手动关联的 .lrc，其次是音频内嵌歌词，最后自动匹配同目录同名 .lrc；同一时间戳的翻译行会显示为双语",
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageSection(
+    rootPath: String,
+    appFilesPath: String,
+    onOpenMusicFolder: () -> Unit,
+    onOpenDownloadFolder: () -> Unit,
+    onOpenRootFolder: () -> Unit,
+    onOpenAppFiles: () -> Unit,
+    onOpenAppStorage: () -> Unit,
+) {
+    Column {
+        SectionLabel("文件与存储")
+        SettingGroup {
+            SettingRow(
+                icon = Icons.Rounded.Folder,
+                title = "音乐文件夹",
+                subtitle = "$rootPath/Music · 本地歌曲与同名 .lrc 的常用存放位置",
+                onClick = onOpenMusicFolder,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Download,
+                title = "下载文件夹",
+                subtitle = "$rootPath/Download · 浏览器或聊天工具下载的歌曲、歌词通常在这里",
+                onClick = onOpenDownloadFolder,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.SdStorage,
+                title = "设备存储根目录",
+                subtitle = rootPath,
+                onClick = onOpenRootFolder,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.FolderOpen,
+                title = "应用专属目录",
+                subtitle = appFilesPath,
+                onClick = onOpenAppFiles,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Storage,
+                title = "应用存储与缓存",
+                subtitle = "在系统应用设置中查看占用空间、清除缓存（更新安装包缓存在 cache/update）",
+                onClick = onOpenAppStorage,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatsSection(
+    statsSubtitle: String,
+    onOpenListeningStats: () -> Unit,
+) {
+    Column {
+        SectionLabel("听歌数据")
+        SettingGroup {
+            SettingRow(
+                icon = Icons.Rounded.BarChart,
+                title = "听歌数据与年度排行",
+                subtitle = statsSubtitle,
+                onClick = onOpenListeningStats,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DataSection(
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onExportM3u: () -> Unit,
+    onImportM3u: () -> Unit,
+) {
+    Column {
+        SectionLabel("数据与备份")
+        SettingGroup {
+            SettingRow(
+                icon = Icons.Rounded.Backup,
+                title = "导出备份",
+                subtitle = "把收藏、最近播放、歌单、设置与听歌数据打包为一个 JSON 文件保存",
+                onClick = onExportBackup,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.Restore,
+                title = "恢复备份",
+                subtitle = "从之前导出的备份文件恢复，将覆盖当前的收藏、歌单、设置与听歌数据",
+                onClick = onImportBackup,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.FileUpload,
+                title = "导出歌单（M3U）",
+                subtitle = "把所有自建歌单导出为通用的 .m3u 播放列表文件",
+                onClick = onExportM3u,
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.FileDownload,
+                title = "导入歌单（M3U）",
+                subtitle = "从 .m3u 文件导入歌单，按标题/歌手匹配本地曲库中已有的歌曲",
+                onClick = onImportM3u,
             )
         }
     }
@@ -639,8 +1088,10 @@ private fun AppearanceSection(
     themeMode: ThemeMode,
     dynamicColor: Boolean,
     dynamicColorSupported: Boolean,
+    pureBlackDark: Boolean,
     onOpenTheme: () -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
+    onSetPureBlackDark: (Boolean) -> Unit,
 ) {
     Column {
         SectionLabel("外观")
@@ -671,6 +1122,20 @@ private fun AppearanceSection(
                         checked = dynamicColor && dynamicColorSupported,
                         onCheckedChange = { if (dynamicColorSupported) onSetDynamicColor(it) },
                         enabled = dynamicColorSupported,
+                    )
+                },
+            )
+            SettingDivider()
+            SettingRow(
+                icon = Icons.Rounded.DarkMode,
+                title = "OLED 纯黑",
+                subtitle = "深色模式下使用纯黑背景与近黑卡片，更省电、对比度更高",
+                onClick = { onSetPureBlackDark(!pureBlackDark) },
+                showChevron = false,
+                trailing = {
+                    Switch(
+                        checked = pureBlackDark,
+                        onCheckedChange = onSetPureBlackDark,
                     )
                 },
             )
@@ -963,5 +1428,52 @@ private fun formatSpeed(speed: Float): String {
         "${rounded.toInt()}.0x"
     } else {
         "${rounded}x"
+    }
+}
+
+private fun formatLyricsOffsetText(offsetMs: Int): String =
+    if (offsetMs == 0) "无偏移" else String.format(Locale.US, "%+.1fs", offsetMs / 1000f)
+
+private const val EXTERNAL_STORAGE_DOC_AUTHORITY = "com.android.externalstorage.documents"
+private const val PRIMARY_DOC_ID = "primary:"
+
+/** 尝试用系统文件管理器直接打开指定目录；失败时退回目录选择器 */
+private fun tryOpenDocumentDir(context: Context, docId: String): Boolean {
+    val dirUri = DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_DOC_AUTHORITY, docId)
+    val view = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(dirUri, DocumentsContract.Document.MIME_TYPE_DIR)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    if (runCatching { context.startActivity(view) }.isSuccess) return true
+    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+        putExtra(DocumentsContract.EXTRA_INITIAL_URI, dirUri)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    return runCatching { context.startActivity(picker) }.isSuccess
+}
+
+/** 打开系统文件管理器目录；设备不支持时退回系统存储设置 */
+private fun openStorageFolder(context: Context, docId: String): Boolean {
+    if (tryOpenDocumentDir(context, docId)) return true
+    val settingsIntent = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching { context.startActivity(settingsIntent) }.isSuccess
+}
+
+@Suppress("DEPRECATION")
+private fun externalStorageRootPath(): String =
+    Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0"
+
+private fun externalDocIdFor(path: String, rootPath: String): String? {
+    val normalizedRoot = rootPath.trimEnd('/')
+    if (!path.startsWith(normalizedRoot)) return null
+    val relative = path.removePrefix(normalizedRoot).trim('/')
+    return if (relative.isEmpty()) PRIMARY_DOC_ID else "$PRIMARY_DOC_ID$relative"
+}
+
+private fun copyPathToClipboard(context: Context, path: String) {
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("文件路径", path))
     }
 }

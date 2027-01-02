@@ -32,8 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.streesobrs.tabletmusicplayer.data.LyricsAlignment
 import com.streesobrs.tabletmusicplayer.util.LyricLine
 import com.streesobrs.tabletmusicplayer.util.Lyrics
+import java.util.Locale
 
 @Composable
 fun LyricsView(
@@ -46,9 +48,14 @@ fun LyricsView(
     onClearCustomLrc: () -> Unit,
     onBack: () -> Unit,
     textScale: Float = 1f,
+    offsetMs: Int = 0,
+    alignment: LyricsAlignment = LyricsAlignment.CENTER,
+    spacingFactor: Float = 1f,
+    onOffsetChange: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val activeIndex = lyrics?.activeIndex(positionMs) ?: -1
+    val effectivePosition = (positionMs + offsetMs).coerceAtLeast(0L)
+    val activeIndex = lyrics?.activeIndex(effectivePosition) ?: -1
     val listState = rememberLazyListState()
 
     LaunchedEffect(activeIndex, lyrics) {
@@ -78,6 +85,31 @@ fun LyricsView(
                     Icon(Icons.Rounded.Lyrics, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("选择 .lrc")
+                }
+            }
+        }
+
+        if (onOffsetChange != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                TextButton(onClick = { onOffsetChange(offsetMs - 500) }, enabled = offsetMs > -10_000) {
+                    Text("-0.5s")
+                }
+                Text(
+                    text = "歌词偏移 ${formatOffset(offsetMs)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable(enabled = offsetMs != 0) { onOffsetChange(0) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+                TextButton(onClick = { onOffsetChange(offsetMs + 500) }, enabled = offsetMs < 10_000) {
+                    Text("+0.5s")
                 }
             }
         }
@@ -126,10 +158,19 @@ fun LyricsView(
                     listState = listState,
                     onSeek = onSeek,
                     textScale = textScale,
+                    offsetMs = offsetMs,
+                    alignment = alignment,
+                    spacingFactor = spacingFactor,
                 )
             }
         }
     }
+}
+
+private fun formatOffset(offsetMs: Int): String {
+    if (offsetMs == 0) return "0.0s"
+    val seconds = offsetMs / 1000f
+    return String.format(Locale.US, "%+.1fs", seconds)
 }
 
 @Composable
@@ -139,12 +180,16 @@ private fun LyricLines(
     listState: LazyListState,
     onSeek: (Long) -> Unit,
     textScale: Float,
+    offsetMs: Int,
+    alignment: LyricsAlignment,
+    spacingFactor: Float,
 ) {
+    val textAlign = if (alignment == LyricsAlignment.CENTER) TextAlign.Center else TextAlign.Start
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 28.dp, vertical = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy((14f * spacingFactor).dp),
     ) {
         itemsIndexed(lines, key = { index, line -> "$index-${line.timeMs}" }) { index, line ->
             val active = index == activeIndex
@@ -152,19 +197,39 @@ private fun LyricLines(
                 if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
             val lineStyle = baseStyle.copy(
                 fontSize = baseStyle.fontSize * textScale,
-                lineHeight = baseStyle.lineHeight * textScale,
+                lineHeight = baseStyle.lineHeight * textScale * spacingFactor,
+                textAlign = textAlign,
             )
-            Text(
-                text = line.text.ifBlank { "♪" },
-                style = lineStyle,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                color = if (active) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+            val translationStyle = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize * textScale,
+                textAlign = textAlign,
+            )
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onSeek(line.timeMs) }
+                    .clickable { onSeek((line.timeMs - offsetMs).coerceAtLeast(0L)) }
                     .padding(vertical = 4.dp),
-            )
+            ) {
+                Text(
+                    text = line.text.ifBlank { "♪" },
+                    style = lineStyle,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    color = if (active) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val translation = line.translation
+                if (!translation.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = translation,
+                        style = translationStyle,
+                        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
     }
 }

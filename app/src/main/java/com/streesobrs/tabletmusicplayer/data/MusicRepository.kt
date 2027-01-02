@@ -51,10 +51,26 @@ data class ArtistGroup(
     val coverSong: Music get() = songs.first()
 }
 
+/** 按文件夹聚合的视图模型 */
+data class FolderGroup(
+    val path: String,
+    val name: String,
+    val songs: List<Music>,
+)
+
+/** 歌单 M3U 导入结果 */
+data class M3uImportResult(
+    val playlists: Int,
+    val songs: Int,
+)
+
 /**
- * 音乐库仓库：扫描设备音频、维护收藏 / 最近播放 / 歌单，并派生出专辑、歌手分组。
+ * 音乐库仓库：扫描设备音频、维护收藏 / 最近播放 / 歌单，并派生出专辑、歌手、文件夹分组。
  */
-class MusicRepository(private val context: Context) {
+class MusicRepository(
+    private val context: Context,
+    private val settings: AppSettings? = null,
+) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -110,6 +126,22 @@ class MusicRepository(private val context: Context) {
             }.sortedWith(compareByDescending<ArtistGroup> { it.songs.size }.thenBy { it.name.lowercase() })
         }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    /** 按文件夹分组的歌曲列表，按文件夹名排序 */
+    val folders: StateFlow<List<FolderGroup>> =
+        combine(_songs) { arr ->
+            arr[0].groupBy { it.relativePath.trim('/') }.map { (path, list) ->
+                val name = when {
+                    path.isEmpty() -> "内部存储根目录"
+                    else -> path.substringAfterLast('/')
+                }
+                FolderGroup(
+                    path = path,
+                    name = name,
+                    songs = list.sortedBy { it.title.lowercase() },
+                )
+            }.sortedWith(compareBy({ it.name.lowercase() }, { it.path.lowercase() }))
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
     fun hasAudioPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -126,7 +158,12 @@ class MusicRepository(private val context: Context) {
         scope.launch {
             try {
                 val scanned = withContext(Dispatchers.IO) {
-                    if (hasAudioPermission()) MusicUtils.queryDeviceMusic(context.contentResolver) else emptyList()
+                    if (hasAudioPermission()) {
+                        val minDurationMs = (settings?.scanMinDuration?.value?.seconds ?: 5) * 1000L
+                        MusicUtils.queryDeviceMusic(context.contentResolver, minDurationMs)
+                    } else {
+                        emptyList()
+                    }
                 }
                 _songs.value = scanned
             } finally {
@@ -197,6 +234,137 @@ class MusicRepository(private val context: Context) {
     fun songsOfPlaylist(playlist: Playlist): List<Music> {
         val byId = _songs.value.associateBy { it.id }
         return playlist.songIds.mapNotNull { byId[it] }
+    }
+
+    // ---------- 备份 / 恢复 ----------
+
+    fun exportState(): JSONObject {
+        val playlistsArr = JSONArray()
+        _playlists.value.forEach { pl ->
+            playlistsArr.put(
+                JSONObject().apply {
+                    put("id", pl.id)
+                    put("name", pl.name)
+                    put("createdAt", pl.createdAt)
+                    put("songIds", JSONArray(pl.songIds))
+                }
+            )
+        }
+        return JSONObject().apply {
+            put("favorites", JSONArray(_favorites.value.toList()))
+            put("recent", JSONArray(_recentIds.value))
+            put("playlists", playlistsArr)
+        }
+    }
+
+    fun importState(obj: JSONObject) {
+        obj.optJSONArray("favorites")?.let { arr ->
+            val favs = arr.toLongList().toSet()
+            _favorites.value = favs
+            prefs.edit().putStringSet(KEY_FAVORITES, favs.map { it.toString() }.toSet()).apply()
+        }
+        obj.optJSONArray("recent")?.let { arr ->
+            val recent = arr.toLongList()
+            _recentIds.value = recent
+            prefs.edit().putString(KEY_RECENT, recent.joinToString(",")).apply()
+        }
+        obj.optJSONArray("playlists")?.let { arr ->
+            val parsed = (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val ids = o.optJSONArray("songIds")?.toLongList().orEmpty()
+                Playlist(
+                    id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    name = o.optString("name").ifBlank { "未命名歌单" },
+                    songIds = ids,
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                )
+            }
+            _playlists.value = parsed
+            persistPlaylists()
+        }
+    }
+
+    /** 从 SharedPreferences 重新加载收藏 / 最近播放 / 歌单（数据恢复后调用） */
+    fun reloadFromPrefs() {
+        _favorites.value = readLongSet(KEY_FAVORITES)
+        _recentIds.value = readLongList(KEY_RECENT)
+        _playlists.value = readPlaylists()
+    }
+
+    // ---------- 歌单导入 / 导出（M3U） ----------
+
+    fun exportPlaylistsM3u(): String {
+        val songsById = _songs.value.associateBy { it.id }
+        val sb = StringBuilder()
+        sb.append("#EXTM3U\n")
+        _playlists.value.forEach { pl ->
+            sb.append("#PLAYLIST:").append(pl.name).append('\n')
+            pl.songIds.mapNotNull { songsById[it] }.forEach { song ->
+                val seconds = (song.duration / 1000).coerceAtLeast(0L)
+                sb.append("#EXTINF:").append(seconds).append(',')
+                    .append(song.artist).append(" - ").append(song.title).append('\n')
+                val fileName = song.title + if (song.format.isNotBlank()) ".${song.format.lowercase()}" else ""
+                sb.append(song.relativePath.trimEnd('/')).append('/').append(fileName).append('\n')
+            }
+        }
+        return sb.toString()
+    }
+
+    fun importPlaylistsFromM3u(raw: String): M3uImportResult {
+        val parsed = com.streesobrs.tabletmusicplayer.util.M3uPlaylistParser.parse(raw)
+        if (parsed.isEmpty()) return M3uImportResult(0, 0)
+        val songs = _songs.value
+        val existingNames = _playlists.value.map { it.name }.toMutableSet()
+        val newPlaylists = mutableListOf<Playlist>()
+        var importedSongs = 0
+        parsed.forEach { parsedPlaylist ->
+            val matched = parsedPlaylist.entries.mapNotNull { entry ->
+                findSongForEntry(entry, songs)?.id
+            }.distinct()
+            val baseName = parsedPlaylist.name.ifBlank { "导入的歌单" }
+            var name = baseName
+            var suffix = 2
+            while (name in existingNames) {
+                name = "$baseName ($suffix)"
+                suffix++
+            }
+            existingNames += name
+            newPlaylists += Playlist(
+                id = UUID.randomUUID().toString(),
+                name = name,
+                songIds = matched,
+            )
+            importedSongs += matched.size
+        }
+        if (newPlaylists.isNotEmpty()) {
+            _playlists.update { it + newPlaylists }
+            persistPlaylists()
+        }
+        return M3uImportResult(newPlaylists.size, importedSongs)
+    }
+
+    private fun findSongForEntry(
+        entry: com.streesobrs.tabletmusicplayer.util.M3uEntry,
+        songs: List<Music>,
+    ): Music? {
+        val title = entry.title?.trim().orEmpty()
+        val artist = entry.artist?.trim().orEmpty()
+        if (title.isNotEmpty()) {
+            songs.firstOrNull {
+                it.title.equals(title, ignoreCase = true) &&
+                    (artist.isEmpty() || it.artist.equals(artist, ignoreCase = true))
+            }?.let { return it }
+            songs.firstOrNull { it.title.equals(title, ignoreCase = true) }?.let { return it }
+        }
+        val fileName = entry.location.substringAfterLast('/').substringBeforeLast('.')
+        if (fileName.isNotBlank()) {
+            songs.firstOrNull { it.title.equals(fileName, ignoreCase = true) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun JSONArray.toLongList(): List<Long> = (0 until length()).mapNotNull { i ->
+        if (isNull(i)) null else optLong(i).takeIf { it != 0L }
     }
 
     // ---------- 持久化 ----------

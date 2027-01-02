@@ -2,9 +2,11 @@ package com.streesobrs.tabletmusicplayer.ui.components
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -160,6 +162,7 @@ fun ArtistAvatar(
 }
 
 /** 歌曲行：序号/封面 + 标题 + 歌手专辑 + 时长 + 更多菜单 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
     song: Music,
@@ -168,6 +171,7 @@ fun SongRow(
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     isFavorite: Boolean = false,
+    selected: Boolean = false,
     subtitle: String = "${song.artist} · ${song.album}",
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onPlay: (() -> Unit)? = null,
@@ -175,6 +179,7 @@ fun SongRow(
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -186,10 +191,13 @@ fun SongRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                else Color.Transparent
+                when {
+                    selected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else -> Color.Transparent
+                }
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

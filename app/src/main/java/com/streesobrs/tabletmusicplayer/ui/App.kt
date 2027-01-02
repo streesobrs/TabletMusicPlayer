@@ -1,6 +1,9 @@
 package com.streesobrs.tabletmusicplayer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -78,7 +81,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streesobrs.tabletmusicplayer.data.AlbumGroup
 import com.streesobrs.tabletmusicplayer.data.AppSettings
 import com.streesobrs.tabletmusicplayer.data.ArtistGroup
+import com.streesobrs.tabletmusicplayer.data.DataBackupManager
 import com.streesobrs.tabletmusicplayer.data.LyricsRepository
+import com.streesobrs.tabletmusicplayer.data.PlayStatsRepository
+import com.streesobrs.tabletmusicplayer.data.formatListeningDuration
+import com.streesobrs.tabletmusicplayer.data.summarize
 import com.streesobrs.tabletmusicplayer.data.MusicRepository
 import com.streesobrs.tabletmusicplayer.data.Playlist
 import com.streesobrs.tabletmusicplayer.data.model.Music
@@ -91,8 +98,11 @@ import com.streesobrs.tabletmusicplayer.ui.screens.AlbumsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.ArtistDetailScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.ArtistsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.FeedbackScreen
+import com.streesobrs.tabletmusicplayer.ui.screens.FoldersScreen
+import com.streesobrs.tabletmusicplayer.ui.screens.GlobalSearchScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.HomeScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.NowPlayingScreen
+import com.streesobrs.tabletmusicplayer.ui.screens.ListeningStatsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.PlaylistDetailScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.PlaylistsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.SettingsScreen
@@ -116,9 +126,13 @@ sealed interface Detail {
     data class AlbumDetail(val album: AlbumGroup) : Detail
     data class ArtistDetail(val artist: ArtistGroup) : Detail
     data class PlaylistDetail(val playlist: Playlist) : Detail
+    data class FolderDetail(val path: String) : Detail
+    data object Folders : Detail
+    data object GlobalSearch : Detail
     data object Favorites : Detail
     data object Recent : Detail
     data object Feedback : Detail
+    data object ListeningStats : Detail
 }
 
 @Composable
@@ -128,6 +142,7 @@ fun TabletMusicApp(
     updateManager: UpdateManager,
     lyricsRepository: LyricsRepository,
     settings: AppSettings,
+    playStatsRepository: PlayStatsRepository,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     onPickLrc: (Long) -> Unit,
@@ -140,6 +155,7 @@ fun TabletMusicApp(
     val playlists by repository.playlists.collectAsStateWithLifecycle()
     val albums by repository.albums.collectAsStateWithLifecycle()
     val artists by repository.artists.collectAsStateWithLifecycle()
+    val folders by repository.folders.collectAsStateWithLifecycle()
     val playerState by playerManager.state.collectAsStateWithLifecycle()
     val equalizerState by playerManager.equalizerState.collectAsStateWithLifecycle()
     val updateState by updateManager.state.collectAsStateWithLifecycle()
@@ -147,8 +163,22 @@ fun TabletMusicApp(
     val lrcVersion by lyricsRepository.customLrcVersion.collectAsStateWithLifecycle()
     val themeMode by settings.themeMode.collectAsStateWithLifecycle()
     val dynamicColor by settings.dynamicColor.collectAsStateWithLifecycle()
+    val pureBlackDark by settings.pureBlackDark.collectAsStateWithLifecycle()
     val lyricsTextSize by settings.lyricsTextSize.collectAsStateWithLifecycle()
+    val lyricsAlignment by settings.lyricsAlignment.collectAsStateWithLifecycle()
+    val lyricsSpacing by settings.lyricsSpacing.collectAsStateWithLifecycle()
+    val lyricsOffsetMs by settings.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val restoreLastSession by settings.restoreLastSession.collectAsStateWithLifecycle()
+    val fadeInOut by settings.fadeInOut.collectAsStateWithLifecycle()
+    val scanMinDuration by settings.scanMinDuration.collectAsStateWithLifecycle()
     val songSortOrder by settings.songSortOrder.collectAsStateWithLifecycle()
+    val playStats by playStatsRepository.stats.collectAsStateWithLifecycle()
+    val playStatsSummary = remember(playStats) { playStats.summarize(null) }
+    val statsSubtitle = if (playStatsSummary.playCount == 0 && playStatsSummary.listenedMs == 0L) {
+        "还没有听歌记录，播放歌曲后自动统计播放次数与时长"
+    } else {
+        "累计收听 ${formatListeningDuration(playStatsSummary.listenedMs)} · 播放 ${playStatsSummary.playCount} 次 · 查看年度排行"
+    }
 
     val currentSong = playerState.current
     var lyrics by remember { mutableStateOf<Lyrics?>(null) }
@@ -206,11 +236,74 @@ fun TabletMusicApp(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
-    var songForPlaylist by remember { mutableStateOf<Music?>(null) }
-    var pendingAddSong by remember { mutableStateOf<Music?>(null) }
+    var songsForPlaylist by remember { mutableStateOf<List<Music>?>(null) }
+    var pendingAddSongs by remember { mutableStateOf<List<Music>?>(null) }
 
     fun toast(text: String) {
         scope.launch { snackbarHostState.showSnackbar(text) }
+    }
+
+    fun writeTextToUri(uri: Uri, text: String): Boolean = runCatching {
+        context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            ?: error("无法写入文件")
+    }.isSuccess
+
+    fun readTextFromUri(uri: Uri): String? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+    }.getOrNull()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                DataBackupManager.exportJson(repository, settings, playStatsRepository)
+            }.getOrNull()
+            val ok = text != null && writeTextToUri(uri, text)
+            toast(if (ok) "备份已导出" else "备份导出失败")
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = readTextFromUri(uri)
+            if (raw == null) {
+                toast("读取备份文件失败")
+            } else {
+                val ok = runCatching {
+                    DataBackupManager.importJson(raw, repository, settings, playStatsRepository)
+                }.getOrDefault(false)
+                toast(if (ok) "已恢复备份" else "无法识别的备份文件")
+            }
+        }
+    }
+    val exportM3uLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        if (uri != null) {
+            val ok = writeTextToUri(uri, repository.exportPlaylistsM3u())
+            toast(if (ok) "歌单已导出为 M3U" else "歌单导出失败")
+        }
+    }
+    val importM3uLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = readTextFromUri(uri)
+            if (raw == null) {
+                toast("读取 M3U 文件失败")
+            } else {
+                val result = runCatching { repository.importPlaylistsFromM3u(raw) }.getOrNull()
+                toast(
+                    when {
+                        result == null -> "导入歌单失败"
+                        result.playlists == 0 -> "没有解析到歌单"
+                        else -> "已导入 ${result.playlists} 个歌单（匹配 ${result.songs} 首歌曲）"
+                    }
+                )
+            }
+        }
     }
 
     val playAll: (List<Music>, Int, Boolean) -> Unit = { list, index, shuffle ->
@@ -230,7 +323,10 @@ fun TabletMusicApp(
         toast("已加入下一首播放")
     }
 
-    val askAddToPlaylist: (Music) -> Unit = { song -> songForPlaylist = song }
+    val askAddToPlaylist: (Music) -> Unit = { song -> songsForPlaylist = listOf(song) }
+    val askAddSongsToPlaylist: (List<Music>) -> Unit = { list ->
+        if (list.isNotEmpty()) songsForPlaylist = list
+    }
 
     // 应用内更新弹窗（检查到新版本 / 下载进度 / 安装引导），在权限引导页也可见
     UpdateDialog(
@@ -268,6 +364,9 @@ fun TabletMusicApp(
             onShare = { shareSong(context, it) },
             onJumpTo = { playerManager.jumpToIndex(it) },
             onRemoveFromQueue = { playerManager.removeFromQueue(it) },
+            onClearQueue = { playerManager.clearQueue() },
+            onMoveQueueItem = { from, to -> playerManager.moveInQueue(from, to) },
+            onCycleAbRepeat = { playerManager.cycleAbRepeat() },
             onSetSleepTimerMinutes = { playerManager.setSleepTimerMinutes(it) },
             onSetSleepTimerUntilEndOfSong = { playerManager.setSleepTimerUntilEndOfSong() },
             onCancelSleepTimer = { playerManager.cancelSleepTimer() },
@@ -284,6 +383,10 @@ fun TabletMusicApp(
             onEqualizerBand = { band, level -> playerManager.setEqualizerBand(band, level) },
             onEqualizerEnabled = { playerManager.setEqualizerEnabled(it) },
             lyricsTextScale = lyricsTextSize.scale,
+            lyricsOffsetMs = lyricsOffsetMs,
+            onLyricsOffsetChange = { settings.setLyricsOffsetMs(it) },
+            lyricsAlignment = lyricsAlignment,
+            lyricsSpacingFactor = lyricsSpacing.factor,
             embedded = embedded,
             modifier = mod,
         )
@@ -470,6 +573,58 @@ fun TabletMusicApp(
                                     onMessage = { toast(it) },
                                 )
 
+                                Detail.ListeningStats -> ListeningStatsScreen(
+                                    songs = songs,
+                                    stats = playStats,
+                                    onBack = { detail = null },
+                                    onPlayAll = { list, index -> playAll(list, index, false) },
+                                )
+
+                                Detail.Folders -> FoldersScreen(
+                                    folders = folders,
+                                    onOpenFolder = { detail = Detail.FolderDetail(it.path) },
+                                    onBack = { detail = null },
+                                )
+
+                                is Detail.FolderDetail -> {
+                                    val folder = folders.firstOrNull { it.path == currentDetail.path }
+                                    if (folder == null) {
+                                        LaunchedEffect(currentDetail.path, folders) {
+                                            if (folders.isNotEmpty()) detail = Detail.Folders
+                                        }
+                                    } else {
+                                        PlaylistDetailScreen(
+                                            title = folder.name,
+                                            subtitle = if (folder.path.isEmpty()) {
+                                                "${folder.songs.size} 首歌曲"
+                                            } else {
+                                                "${folder.path} · ${folder.songs.size} 首歌曲"
+                                            },
+                                            songs = folder.songs,
+                                            favorites = favorites,
+                                            playerState = playerState,
+                                            onBack = { detail = Detail.Folders },
+                                            onPlayAll = playAll,
+                                            onPlayNext = playNext,
+                                            onAddToPlaylist = askAddToPlaylist,
+                                            onToggleFavorite = toggleFavorite,
+                                            onShare = { shareSong(context, it) },
+                                        )
+                                    }
+                                }
+
+                                Detail.GlobalSearch -> GlobalSearchScreen(
+                                    songs = songs,
+                                    albums = albums,
+                                    artists = artists,
+                                    playlists = playlists,
+                                    onBack = { detail = null },
+                                    onPlayAll = { list, index -> playAll(list, index, false) },
+                                    onOpenAlbum = { detail = Detail.AlbumDetail(it) },
+                                    onOpenArtist = { detail = Detail.ArtistDetail(it) },
+                                    onOpenPlaylist = { detail = Detail.PlaylistDetail(it) },
+                                )
+
                                 null -> when (section) {
                                     Section.HOME -> HomeScreen(
                                         songs = songs,
@@ -503,6 +658,7 @@ fun TabletMusicApp(
                                             detail = null
                                         },
                                         onOpenNowPlaying = { showNowPlaying = true },
+                                        onOpenSearch = { detail = Detail.GlobalSearch },
                                         onRescan = {
                                             repository.refresh()
                                             toast("正在重新扫描音乐库…")
@@ -521,12 +677,14 @@ fun TabletMusicApp(
                                                 onPlayAll = playAll,
                                                 onPlayNext = playNext,
                                                 onAddToPlaylist = askAddToPlaylist,
+                                                onAddSongsToPlaylist = askAddSongsToPlaylist,
                                                 onToggleFavorite = toggleFavorite,
                                                 onShare = { shareSong(context, it) },
                                                 onRescan = {
                                                     repository.refresh()
                                                     toast("正在重新扫描音乐库…")
                                                 },
+                                                onOpenFolders = { detail = Detail.Folders },
                                                 modifier = Modifier.weight(1f),
                                             )
                                             VerticalDivider()
@@ -570,12 +728,14 @@ fun TabletMusicApp(
                                             onPlayAll = playAll,
                                             onPlayNext = playNext,
                                             onAddToPlaylist = askAddToPlaylist,
+                                            onAddSongsToPlaylist = askAddSongsToPlaylist,
                                             onToggleFavorite = toggleFavorite,
                                             onShare = { shareSong(context, it) },
                                             onRescan = {
                                                 repository.refresh()
                                                 toast("正在重新扫描音乐库…")
                                             },
+                                            onOpenFolders = { detail = Detail.Folders },
                                         )
                                     }
 
@@ -640,6 +800,32 @@ fun TabletMusicApp(
                                         onSetDynamicColor = { settings.setDynamicColor(it) },
                                         onSelectLyricsTextSize = { settings.setLyricsTextSize(it) },
                                         onOpenFeedback = { detail = Detail.Feedback },
+                                        statsSubtitle = statsSubtitle,
+                                        onOpenListeningStats = { detail = Detail.ListeningStats },
+                                        onOpenFolders = { detail = Detail.Folders },
+                                        onOpenGlobalSearch = { detail = Detail.GlobalSearch },
+                                        pureBlackDark = pureBlackDark,
+                                        onSetPureBlackDark = { settings.setPureBlackDark(it) },
+                                        restoreLastSession = restoreLastSession,
+                                        onSetRestoreLastSession = { settings.setRestoreLastSession(it) },
+                                        fadeInOut = fadeInOut,
+                                        onSetFadeInOut = { settings.setFadeInOut(it) },
+                                        lyricsAlignment = lyricsAlignment,
+                                        onSelectLyricsAlignment = { settings.setLyricsAlignment(it) },
+                                        lyricsSpacing = lyricsSpacing,
+                                        onSelectLyricsSpacing = { settings.setLyricsSpacing(it) },
+                                        lyricsOffsetMs = lyricsOffsetMs,
+                                        onLyricsOffsetChange = { settings.setLyricsOffsetMs(it) },
+                                        scanMinDuration = scanMinDuration,
+                                        onSelectScanMinDuration = { duration ->
+                                            settings.setScanMinDuration(duration)
+                                            repository.refresh()
+                                            toast("已设为忽略短于 ${duration.label} 的音频，正在重新扫描")
+                                        },
+                                        onExportBackup = { exportBackupLauncher.launch("tablet-music-backup.json") },
+                                        onImportBackup = { importBackupLauncher.launch(arrayOf("*/*")) },
+                                        onExportM3u = { exportM3uLauncher.launch("playlists.m3u") },
+                                        onImportM3u = { importM3uLauncher.launch(arrayOf("*/*")) },
                                     )
                                 }
                             }
@@ -692,15 +878,15 @@ fun TabletMusicApp(
             initialName = "",
             onDismiss = {
                 showCreatePlaylist = false
-                pendingAddSong = null
+                pendingAddSongs = null
             },
             onConfirm = { name ->
                 val created = repository.createPlaylist(name)
-                val pending = pendingAddSong
+                val pending = pendingAddSongs
                 if (pending != null) {
-                    repository.addToPlaylist(created.id, pending.id)
-                    pendingAddSong = null
-                    toast("已添加到歌单「${created.name}」")
+                    pending.forEach { repository.addToPlaylist(created.id, it.id) }
+                    pendingAddSongs = null
+                    toast("已添加 ${pending.size} 首歌曲到歌单「${created.name}」")
                 } else {
                     toast("已创建歌单「${created.name}」")
                 }
@@ -744,19 +930,19 @@ fun TabletMusicApp(
         )
     }
 
-    songForPlaylist?.let { song ->
+    songsForPlaylist?.let { selected ->
         AddToPlaylistDialog(
-            song = song,
+            songs = selected,
             playlists = playlists,
-            onDismiss = { songForPlaylist = null },
+            onDismiss = { songsForPlaylist = null },
             onSelect = { playlist ->
-                repository.addToPlaylist(playlist.id, song.id)
-                songForPlaylist = null
-                toast("已添加到歌单「${playlist.name}」")
+                selected.forEach { repository.addToPlaylist(playlist.id, it.id) }
+                songsForPlaylist = null
+                toast("已添加 ${selected.size} 首歌曲到歌单「${playlist.name}」")
             },
             onCreateNew = {
-                pendingAddSong = song
-                songForPlaylist = null
+                pendingAddSongs = selected
+                songsForPlaylist = null
                 showCreatePlaylist = true
             },
         )
@@ -833,7 +1019,14 @@ private fun PermissionScreen(onRequestPermission: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "· 音乐和音频权限：用于扫描本机歌曲与内嵌歌词\n· 通知权限（Android 13+）：用于显示播放控制与更新下载进度\n如果之前拒绝过权限，可在系统「设置 → 应用 → Tablet Music Player → 权限」中重新开启。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Start,
+            )
+            Spacer(Modifier.height(22.dp))
             Button(
                 onClick = onRequestPermission,
                 modifier = Modifier
@@ -883,7 +1076,7 @@ private fun PlaylistNameDialog(
 
 @Composable
 private fun AddToPlaylistDialog(
-    song: Music,
+    songs: List<Music>,
     playlists: List<Playlist>,
     onDismiss: () -> Unit,
     onSelect: (Playlist) -> Unit,
@@ -895,7 +1088,11 @@ private fun AddToPlaylistDialog(
         text = {
             Column {
                 Text(
-                    text = song.title,
+                    text = if (songs.size == 1) {
+                        songs.first().title
+                    } else {
+                        "${songs.firstOrNull()?.title.orEmpty()} 等 ${songs.size} 首歌曲"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

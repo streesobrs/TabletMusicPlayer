@@ -112,15 +112,29 @@ val LocalDarkTheme = staticCompositionLocalOf { false }
 fun TabletMusicTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    pureBlackDark: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         darkTheme -> DarkColors
         else -> LightColors
+    }
+    val colorScheme = if (darkTheme && pureBlackDark) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0A0C),
+            surfaceContainer = Color(0xFF101012),
+            surfaceContainerHigh = Color(0xFF161618),
+            surfaceContainerHighest = Color(0xFF1C1C1F),
+        )
+    } else {
+        baseScheme
     }
     CompositionLocalProvider(LocalDarkTheme provides darkTheme) {
         MaterialTheme(
