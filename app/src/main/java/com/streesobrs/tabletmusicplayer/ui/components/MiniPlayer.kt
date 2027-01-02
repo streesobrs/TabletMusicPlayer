@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -35,6 +36,7 @@ fun MiniPlayer(
     onNext: () -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    onPrevious: (() -> Unit)? = null,
 ) {
     val current = state.current ?: return
     Surface(
@@ -85,7 +87,16 @@ fun MiniPlayer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onToggle) {
+                if (onPrevious != null) {
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(42.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "上一曲",
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+                IconButton(onClick = onToggle, modifier = Modifier.size(46.dp)) {
                     Icon(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.isPlaying) "暂停" else "播放",
@@ -93,11 +104,11 @@ fun MiniPlayer(
                         modifier = Modifier.size(30.dp),
                     )
                 }
-                IconButton(onClick = onNext) {
+                IconButton(onClick = onNext, modifier = Modifier.size(42.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "下一曲",
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }

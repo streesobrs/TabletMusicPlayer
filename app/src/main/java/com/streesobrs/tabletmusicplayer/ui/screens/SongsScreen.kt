@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
@@ -24,7 +25,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -43,18 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.streesobrs.tabletmusicplayer.data.SongSortOrder
 import com.streesobrs.tabletmusicplayer.data.model.Music
 import com.streesobrs.tabletmusicplayer.playback.PlayerState
 import com.streesobrs.tabletmusicplayer.ui.components.EmptyState
 import com.streesobrs.tabletmusicplayer.ui.components.SongRow
-
-enum class SortOrder(val label: String) {
-    TITLE("按标题"),
-    ARTIST("按歌手"),
-    ALBUM("按专辑"),
-    DURATION("按时长"),
-    DATE_ADDED("按添加时间"),
-}
 
 @Composable
 fun SongsScreen(
@@ -62,6 +55,8 @@ fun SongsScreen(
     favorites: Set<Long>,
     playerState: PlayerState,
     isLoading: Boolean,
+    sortOrder: SongSortOrder,
+    onSortOrderChange: (SongSortOrder) -> Unit,
     onPlayAll: (List<Music>, Int, Boolean) -> Unit,
     onPlayNext: (Music) -> Unit,
     onAddToPlaylist: (Music) -> Unit,
@@ -71,22 +66,21 @@ fun SongsScreen(
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
-    var sort by remember { mutableStateOf(SortOrder.TITLE) }
     var sortMenu by remember { mutableStateOf(false) }
 
-    val filtered = remember(songs, query, sort) {
+    val filtered = remember(songs, query, sortOrder) {
         val q = query.trim()
         val base = if (q.isEmpty()) songs else songs.filter {
             it.title.contains(q, ignoreCase = true) ||
                 it.artist.contains(q, ignoreCase = true) ||
                 it.album.contains(q, ignoreCase = true)
         }
-        when (sort) {
-            SortOrder.TITLE -> base.sortedBy { it.title.lowercase() }
-            SortOrder.ARTIST -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-            SortOrder.ALBUM -> base.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() }))
-            SortOrder.DURATION -> base.sortedByDescending { it.duration }
-            SortOrder.DATE_ADDED -> base.sortedByDescending { it.dateAdded }
+        when (sortOrder) {
+            SongSortOrder.TITLE -> base.sortedBy { it.title.lowercase() }
+            SongSortOrder.ARTIST -> base.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+            SongSortOrder.ALBUM -> base.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() }))
+            SongSortOrder.DURATION -> base.sortedByDescending { it.duration }
+            SongSortOrder.DATE_ADDED -> base.sortedByDescending { it.dateAdded }
         }
     }
 
@@ -194,17 +188,17 @@ fun SongsScreen(
                 Spacer(Modifier.width(8.dp))
                 Box {
                     IconButton(onClick = { sortMenu = true }) {
-                        Icon(Icons.Rounded.Sort, contentDescription = "排序")
+                        Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "排序")
                     }
                     DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                        SortOrder.entries.forEach { order ->
+                        SongSortOrder.entries.forEach { order ->
                             DropdownMenuItem(
                                 text = { Text(order.label) },
-                                leadingIcon = if (order == sort) {
+                                leadingIcon = if (order == sortOrder) {
                                     { Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) }
                                 } else null,
                                 onClick = {
-                                    sort = order
+                                    onSortOrderChange(order)
                                     sortMenu = false
                                 },
                             )

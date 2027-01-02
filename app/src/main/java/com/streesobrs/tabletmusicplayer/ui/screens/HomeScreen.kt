@@ -20,7 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
@@ -68,12 +71,16 @@ fun HomeScreen(
     onCreatePlaylist: () -> Unit,
     onOpenAlbum: (AlbumGroup) -> Unit,
     onNavigateSongs: () -> Unit,
+    onNavigateAlbums: () -> Unit,
+    onNavigateArtists: () -> Unit,
     onNavigatePlaylists: () -> Unit,
+    onOpenNowPlaying: () -> Unit,
     onRescan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val recentlyAdded = songs.sortedByDescending { it.dateAdded }
-    val heroSong = playerState.current ?: recentSongs.firstOrNull() ?: songs.firstOrNull()
+    val currentSong = playerState.current
+    val heroSong = currentSong ?: recentSongs.firstOrNull() ?: songs.firstOrNull()
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -100,9 +107,16 @@ fun HomeScreen(
         item {
             HeroCard(
                 song = heroSong,
-                isPlaying = playerState.isPlaying && playerState.current?.id == heroSong?.id,
+                isPlaying = playerState.isPlaying && currentSong?.id == heroSong?.id,
+                hasCurrent = currentSong != null,
                 isLoading = isLoading,
-                onPlay = { heroSong?.let { onPlayAll(songs, songs.indexOf(it).coerceAtLeast(0), false) } },
+                onPlay = {
+                    if (currentSong != null) {
+                        onOpenNowPlaying()
+                    } else {
+                        heroSong?.let { onPlayAll(songs, songs.indexOf(it).coerceAtLeast(0), false) }
+                    }
+                },
                 onShuffle = { if (songs.isNotEmpty()) onPlayAll(songs, 0, true) },
                 onRescan = onRescan,
             )
@@ -111,10 +125,34 @@ fun HomeScreen(
         // 统计
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                StatCard(value = songs.size.toString(), label = "歌曲", modifier = Modifier.weight(1f))
-                StatCard(value = albums.size.toString(), label = "专辑", modifier = Modifier.weight(1f))
-                StatCard(value = artists.size.toString(), label = "歌手", modifier = Modifier.weight(1f))
-                StatCard(value = favoriteSongs.size.toString(), label = "收藏", modifier = Modifier.weight(1f))
+                StatCard(
+                    value = songs.size.toString(),
+                    label = "歌曲",
+                    icon = Icons.Rounded.LibraryMusic,
+                    onClick = onNavigateSongs,
+                    modifier = Modifier.weight(1f),
+                )
+                StatCard(
+                    value = albums.size.toString(),
+                    label = "专辑",
+                    icon = Icons.Rounded.Album,
+                    onClick = onNavigateAlbums,
+                    modifier = Modifier.weight(1f),
+                )
+                StatCard(
+                    value = artists.size.toString(),
+                    label = "歌手",
+                    icon = Icons.Rounded.Person,
+                    onClick = onNavigateArtists,
+                    modifier = Modifier.weight(1f),
+                )
+                StatCard(
+                    value = favoriteSongs.size.toString(),
+                    label = "收藏",
+                    icon = Icons.Rounded.Favorite,
+                    onClick = onOpenFavorites,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
@@ -136,6 +174,7 @@ fun HomeScreen(
                         ArtCard(
                             song = song,
                             onClick = { onPlayAll(recentSongs, index, false) },
+                            isCurrent = currentSong?.id == song.id,
                         )
                     }
                 }
@@ -144,13 +183,21 @@ fun HomeScreen(
 
         // 最近添加
         if (recentlyAdded.isNotEmpty()) {
-            item { SectionTitle(title = "最近添加") }
+            item {
+                SectionTitle(
+                    title = "最近添加",
+                    trailing = {
+                        TextButton(onClick = onNavigateSongs) { Text("查看全部") }
+                    },
+                )
+            }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(recentlyAdded.take(12), key = { _, s -> s.id }) { index, song ->
                         ArtCard(
                             song = song,
                             onClick = { onPlayAll(recentlyAdded.take(12), index, false) },
+                            isCurrent = currentSong?.id == song.id,
                         )
                     }
                 }
@@ -193,7 +240,14 @@ fun HomeScreen(
 
         // 专辑
         if (albums.isNotEmpty()) {
-            item { SectionTitle(title = "专辑") }
+            item {
+                SectionTitle(
+                    title = "专辑",
+                    trailing = {
+                        TextButton(onClick = onNavigateAlbums) { Text("查看全部") }
+                    },
+                )
+            }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(albums.take(12), key = { it.key }) { album ->
@@ -252,6 +306,7 @@ private fun rememberGreeting(): String {
 private fun HeroCard(
     song: Music?,
     isPlaying: Boolean,
+    hasCurrent: Boolean,
     isLoading: Boolean,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
@@ -297,7 +352,7 @@ private fun HeroCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "继续播放",
+                        text = if (hasCurrent) "继续播放" else "推荐歌曲",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White.copy(alpha = 0.85f),
                     )
@@ -331,7 +386,7 @@ private fun HeroCard(
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton(
-                    text = if (isPlaying) "正在播放" else "播放",
+                    text = if (!hasCurrent) "播放" else if (isPlaying) "正在播放" else "继续播放",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onPlay,
                 )

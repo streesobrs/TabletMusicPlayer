@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
@@ -31,8 +33,6 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -269,7 +269,7 @@ fun SongRow(
                     if (onAddToPlaylist != null) {
                         DropdownMenuItem(
                             text = { Text("添加到歌单") },
-                            leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
                             onClick = { menuOpen = false; onAddToPlaylist() },
                         )
                     }
@@ -343,7 +343,7 @@ fun ScreenHeader(
         if (onBack != null) {
             IconButton(onClick = onBack) {
                 Icon(
-                    imageVector = Icons.Rounded.ArrowBack,
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回",
                 )
             }
@@ -442,32 +442,72 @@ fun PillButton(
     }
 }
 
-/** 统计数字卡片 */
+/** 统计数字卡片，可选点击跳转与图标 */
 @Composable
-fun StatCard(value: String, label: String, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+fun StatCard(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (icon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
         }
+    }
+    val shape = RoundedCornerShape(20.dp)
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) { content() }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) { content() }
     }
 }
 
-/** 横向列表里的专辑卡片（点击直接播放） */
+/** 横向列表里的专辑/歌曲卡片（点击直接播放） */
 @Composable
 fun ArtCard(
     song: Music,
@@ -476,6 +516,7 @@ fun ArtCard(
     title: String = song.title,
     subtitle: String = song.artist,
     width: Dp = 136.dp,
+    isCurrent: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -484,16 +525,38 @@ fun ArtCard(
             .clickable(onClick = onClick)
             .padding(4.dp),
     ) {
-        AlbumArt(
-            albumId = song.albumId,
-            songUri = song.uri,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(6.dp, RoundedCornerShape(16.dp))
-                .height(width - 8.dp),
-            cornerRadius = 16.dp,
-            shape = RoundedCornerShape(16.dp),
-        )
+                .height(width - 8.dp)
+                .shadow(6.dp, RoundedCornerShape(16.dp)),
+        ) {
+            AlbumArt(
+                albumId = song.albumId,
+                songUri = song.uri,
+                modifier = Modifier.matchParentSize(),
+                cornerRadius = 16.dp,
+                shape = RoundedCornerShape(16.dp),
+            )
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Equalizer,
+                        contentDescription = "正在播放",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             text = title,
@@ -501,6 +564,7 @@ fun ArtCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.height(2.dp))
         Text(
@@ -520,7 +584,7 @@ fun PlaylistTile(
     count: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    icon: ImageVector = Icons.Rounded.QueueMusic,
+    icon: ImageVector = Icons.AutoMirrored.Rounded.QueueMusic,
 ) {
     val colors = gradientFor(name.hashCode().toLong())
     Surface(

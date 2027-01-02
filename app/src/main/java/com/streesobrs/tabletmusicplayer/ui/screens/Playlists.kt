@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -132,7 +132,7 @@ fun PlaylistsScreen(
         } else {
             item {
                 EmptyState(
-                    icon = Icons.Rounded.QueueMusic,
+                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
                     title = "还没有自建歌单",
                     subtitle = "点击“新建歌单”，把喜欢的歌曲整理到一起",
                     actionText = "新建歌单",
@@ -169,7 +169,7 @@ private fun PlaylistRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.QueueMusic,
+                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                     contentDescription = null,
                     tint = Color.White,
                 )
@@ -224,6 +224,7 @@ fun PlaylistDetailScreen(
     onToggleFavorite: (Music) -> Unit,
     onShare: (Music) -> Unit,
     onRemove: ((Music) -> Unit)? = null,
+    onBrowseSongs: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -256,6 +257,8 @@ fun PlaylistDetailScreen(
                     icon = Icons.Rounded.MusicNote,
                     title = "这里还没有歌曲",
                     subtitle = if (onRemove == null) "去歌曲列表里播放或收藏喜欢的歌吧" else "在歌曲列表的“⋮ → 添加到歌单”里把歌加进来",
+                    actionText = if (onBrowseSongs != null) "去歌曲列表" else null,
+                    onAction = onBrowseSongs,
                 )
             }
         } else {

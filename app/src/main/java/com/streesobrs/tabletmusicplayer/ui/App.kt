@@ -30,12 +30,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streesobrs.tabletmusicplayer.data.AlbumGroup
+import com.streesobrs.tabletmusicplayer.data.AppSettings
 import com.streesobrs.tabletmusicplayer.data.ArtistGroup
 import com.streesobrs.tabletmusicplayer.data.LyricsRepository
 import com.streesobrs.tabletmusicplayer.data.MusicRepository
@@ -89,6 +90,7 @@ import com.streesobrs.tabletmusicplayer.ui.screens.AlbumDetailScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.AlbumsScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.ArtistDetailScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.ArtistsScreen
+import com.streesobrs.tabletmusicplayer.ui.screens.FeedbackScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.HomeScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.NowPlayingScreen
 import com.streesobrs.tabletmusicplayer.ui.screens.PlaylistDetailScreen
@@ -106,7 +108,7 @@ enum class Section(val label: String, val icon: ImageVector) {
     SONGS("歌曲", Icons.Rounded.LibraryMusic),
     ALBUMS("专辑", Icons.Rounded.Album),
     ARTISTS("歌手", Icons.Rounded.Person),
-    PLAYLISTS("歌单", Icons.Rounded.QueueMusic),
+    PLAYLISTS("歌单", Icons.AutoMirrored.Rounded.QueueMusic),
     SETTINGS("设置", Icons.Rounded.Settings),
 }
 
@@ -116,6 +118,7 @@ sealed interface Detail {
     data class PlaylistDetail(val playlist: Playlist) : Detail
     data object Favorites : Detail
     data object Recent : Detail
+    data object Feedback : Detail
 }
 
 @Composable
@@ -124,6 +127,7 @@ fun TabletMusicApp(
     playerManager: PlayerManager,
     updateManager: UpdateManager,
     lyricsRepository: LyricsRepository,
+    settings: AppSettings,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     onPickLrc: (Long) -> Unit,
@@ -141,6 +145,10 @@ fun TabletMusicApp(
     val updateState by updateManager.state.collectAsStateWithLifecycle()
     val updateChannel by updateManager.channel.collectAsStateWithLifecycle()
     val lrcVersion by lyricsRepository.customLrcVersion.collectAsStateWithLifecycle()
+    val themeMode by settings.themeMode.collectAsStateWithLifecycle()
+    val dynamicColor by settings.dynamicColor.collectAsStateWithLifecycle()
+    val lyricsTextSize by settings.lyricsTextSize.collectAsStateWithLifecycle()
+    val songSortOrder by settings.songSortOrder.collectAsStateWithLifecycle()
 
     val currentSong = playerState.current
     var lyrics by remember { mutableStateOf<Lyrics?>(null) }
@@ -275,6 +283,7 @@ fun TabletMusicApp(
             onEqualizerPreset = { playerManager.setEqualizerPreset(it) },
             onEqualizerBand = { band, level -> playerManager.setEqualizerBand(band, level) },
             onEqualizerEnabled = { playerManager.setEqualizerEnabled(it) },
+            lyricsTextScale = lyricsTextSize.scale,
             embedded = embedded,
             modifier = mod,
         )
@@ -304,6 +313,7 @@ fun TabletMusicApp(
                                     state = playerState,
                                     onToggle = { playerManager.togglePlayPause() },
                                     onNext = { playerManager.next() },
+                                    onPrevious = { playerManager.previous() },
                                     onOpen = { showNowPlaying = true },
                                 )
                             }
@@ -396,6 +406,10 @@ fun TabletMusicApp(
                                     onAddToPlaylist = askAddToPlaylist,
                                     onToggleFavorite = toggleFavorite,
                                     onShare = { shareSong(context, it) },
+                                    onBrowseSongs = {
+                                        detail = null
+                                        section = Section.SONGS
+                                    },
                                 )
 
                                 Detail.Recent -> PlaylistDetailScreen(
@@ -410,6 +424,10 @@ fun TabletMusicApp(
                                     onAddToPlaylist = askAddToPlaylist,
                                     onToggleFavorite = toggleFavorite,
                                     onShare = { shareSong(context, it) },
+                                    onBrowseSongs = {
+                                        detail = null
+                                        section = Section.SONGS
+                                    },
                                 )
 
                                 is Detail.PlaylistDetail -> {
@@ -434,8 +452,23 @@ fun TabletMusicApp(
                                             repository.removeFromPlaylist(live.id, song.id)
                                             toast("已从歌单移除")
                                         },
+                                        onBrowseSongs = {
+                                            detail = null
+                                            section = Section.SONGS
+                                        },
                                     )
                                 }
+
+                                Detail.Feedback -> FeedbackScreen(
+                                    versionName = updateManager.currentVersionName,
+                                    buildTypeLabel = if (
+                                        updateManager.currentVersionName.contains("-debug", ignoreCase = true)
+                                    ) "Debug 测试版" else "Release 正式版",
+                                    songsCount = songs.size,
+                                    albumsCount = albums.size,
+                                    onBack = { detail = null },
+                                    onMessage = { toast(it) },
+                                )
 
                                 null -> when (section) {
                                     Section.HOME -> HomeScreen(
@@ -457,10 +490,19 @@ fun TabletMusicApp(
                                             section = Section.SONGS
                                             detail = null
                                         },
+                                        onNavigateAlbums = {
+                                            section = Section.ALBUMS
+                                            detail = null
+                                        },
+                                        onNavigateArtists = {
+                                            section = Section.ARTISTS
+                                            detail = null
+                                        },
                                         onNavigatePlaylists = {
                                             section = Section.PLAYLISTS
                                             detail = null
                                         },
+                                        onOpenNowPlaying = { showNowPlaying = true },
                                         onRescan = {
                                             repository.refresh()
                                             toast("正在重新扫描音乐库…")
@@ -474,6 +516,8 @@ fun TabletMusicApp(
                                                 favorites = favorites,
                                                 playerState = playerState,
                                                 isLoading = isLoading,
+                                                sortOrder = songSortOrder,
+                                                onSortOrderChange = { settings.setSongSortOrder(it) },
                                                 onPlayAll = playAll,
                                                 onPlayNext = playNext,
                                                 onAddToPlaylist = askAddToPlaylist,
@@ -521,6 +565,8 @@ fun TabletMusicApp(
                                             favorites = favorites,
                                             playerState = playerState,
                                             isLoading = isLoading,
+                                            sortOrder = songSortOrder,
+                                            onSortOrderChange = { settings.setSongSortOrder(it) },
                                             onPlayAll = playAll,
                                             onPlayNext = playNext,
                                             onAddToPlaylist = askAddToPlaylist,
@@ -558,6 +604,10 @@ fun TabletMusicApp(
                                     Section.SETTINGS -> SettingsScreen(
                                         songsCount = songs.size,
                                         albumsCount = albums.size,
+                                        artistsCount = artists.size,
+                                        playlistsCount = playlists.size,
+                                        favoritesCount = favorites.size,
+                                        recentCount = recentSongs.size,
                                         isLoading = isLoading,
                                         versionName = updateManager.currentVersionName,
                                         updateState = updateState,
@@ -574,6 +624,22 @@ fun TabletMusicApp(
                                             }
                                         },
                                         onMessage = { toast(it) },
+                                        playerState = playerState,
+                                        onSetPlaybackSpeed = { playerManager.setPlaybackSpeed(it) },
+                                        onSetSleepTimerMinutes = { playerManager.setSleepTimerMinutes(it) },
+                                        onSetSleepTimerUntilEndOfSong = { playerManager.setSleepTimerUntilEndOfSong() },
+                                        onCancelSleepTimer = { playerManager.cancelSleepTimer() },
+                                        equalizerState = equalizerState,
+                                        onEqualizerPreset = { playerManager.setEqualizerPreset(it) },
+                                        onEqualizerBand = { band, level -> playerManager.setEqualizerBand(band, level) },
+                                        onEqualizerEnabled = { playerManager.setEqualizerEnabled(it) },
+                                        themeMode = themeMode,
+                                        dynamicColor = dynamicColor,
+                                        lyricsTextSize = lyricsTextSize,
+                                        onSelectThemeMode = { settings.setThemeMode(it) },
+                                        onSetDynamicColor = { settings.setDynamicColor(it) },
+                                        onSelectLyricsTextSize = { settings.setLyricsTextSize(it) },
+                                        onOpenFeedback = { detail = Detail.Feedback },
                                     )
                                 }
                             }
@@ -588,6 +654,7 @@ fun TabletMusicApp(
                                     state = playerState,
                                     onToggle = { playerManager.togglePlayPause() },
                                     onNext = { playerManager.next() },
+                                    onPrevious = { playerManager.previous() },
                                     onOpen = { showNowPlaying = true },
                                 )
                             }
@@ -857,7 +924,7 @@ private fun AddToPlaylistDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.QueueMusic,
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                 )

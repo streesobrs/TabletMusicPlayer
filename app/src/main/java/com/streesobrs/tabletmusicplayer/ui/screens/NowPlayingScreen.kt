@@ -33,12 +33,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
@@ -89,10 +89,10 @@ import com.streesobrs.tabletmusicplayer.ui.components.LyricsView
 import com.streesobrs.tabletmusicplayer.ui.components.PlaybackSpeedSheet
 import com.streesobrs.tabletmusicplayer.ui.components.SleepTimerSheet
 import com.streesobrs.tabletmusicplayer.ui.components.rememberAlbumArt
+import com.streesobrs.tabletmusicplayer.ui.theme.LocalDarkTheme
 import com.streesobrs.tabletmusicplayer.ui.theme.gradientFor
 import com.streesobrs.tabletmusicplayer.util.Lyrics
 import com.streesobrs.tabletmusicplayer.util.MusicUtils
-import androidx.compose.foundation.isSystemInDarkTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,11 +124,12 @@ fun NowPlayingScreen(
     onEqualizerPreset: (Int) -> Unit = {},
     onEqualizerBand: (Int, Int) -> Unit = { _, _ -> },
     onEqualizerEnabled: (Boolean) -> Unit = {},
+    lyricsTextScale: Float = 1f,
     embedded: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val song = state.current ?: return
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDarkTheme.current
     val art = rememberAlbumArt(song.albumId, song.uri, 512)
     val dominant = remember(art, song.albumId) {
         art?.let { averageColor(it) } ?: gradientFor(song.albumId).first()
@@ -211,7 +212,7 @@ fun NowPlayingScreen(
                     }
                     IconButton(onClick = { showQueue = true }) {
                         Icon(
-                            imageVector = Icons.Rounded.QueueMusic,
+                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                             contentDescription = "播放队列",
                             modifier = Modifier.size(28.dp),
                         )
@@ -235,6 +236,7 @@ fun NowPlayingScreen(
                         onPickLrc = onPickLrc,
                         onClearCustomLrc = onClearCustomLrc,
                         onBack = { showLyrics = false },
+                        textScale = lyricsTextScale,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else if (wide) {
@@ -590,7 +592,7 @@ private fun NowPlayingDetails(
                 Text("音效")
             }
             TextButton(onClick = onAddToPlaylist, colors = actionColors) {
-                Icon(Icons.Rounded.PlaylistAdd, null, Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("添加到歌单")
             }

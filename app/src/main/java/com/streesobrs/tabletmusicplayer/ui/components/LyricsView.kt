@@ -45,6 +45,7 @@ fun LyricsView(
     onPickLrc: () -> Unit,
     onClearCustomLrc: () -> Unit,
     onBack: () -> Unit,
+    textScale: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val activeIndex = lyrics?.activeIndex(positionMs) ?: -1
@@ -124,6 +125,7 @@ fun LyricsView(
                     activeIndex = activeIndex,
                     listState = listState,
                     onSeek = onSeek,
+                    textScale = textScale,
                 )
             }
         }
@@ -136,6 +138,7 @@ private fun LyricLines(
     activeIndex: Int,
     listState: LazyListState,
     onSeek: (Long) -> Unit,
+    textScale: Float,
 ) {
     LazyColumn(
         state = listState,
@@ -145,9 +148,15 @@ private fun LyricLines(
     ) {
         itemsIndexed(lines, key = { index, line -> "$index-${line.timeMs}" }) { index, line ->
             val active = index == activeIndex
+            val baseStyle =
+                if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
+            val lineStyle = baseStyle.copy(
+                fontSize = baseStyle.fontSize * textScale,
+                lineHeight = baseStyle.lineHeight * textScale,
+            )
             Text(
                 text = line.text.ifBlank { "♪" },
-                style = if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                style = lineStyle,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 color = if (active) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),

@@ -7,9 +7,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.streesobrs.tabletmusicplayer.data.ThemeMode
 import com.streesobrs.tabletmusicplayer.ui.TabletMusicApp
 import com.streesobrs.tabletmusicplayer.ui.theme.TabletMusicTheme
 
@@ -20,6 +23,7 @@ class MainActivity : ComponentActivity() {
     private val playerManager get() = app.playerManager
     private val updateManager get() = app.updateManager
     private val lyricsRepository get() = app.lyricsRepository
+    private val settings get() = app.settings
 
     private var permissionGranted by mutableStateOf(false)
     private var pendingLrcSongId: Long? = null
@@ -49,12 +53,20 @@ class MainActivity : ComponentActivity() {
         if (permissionGranted) repository.refresh()
 
         setContent {
-            TabletMusicTheme {
+            val themeMode by settings.themeMode.collectAsStateWithLifecycle()
+            val dynamicColor by settings.dynamicColor.collectAsStateWithLifecycle()
+            val darkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            TabletMusicTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
                 TabletMusicApp(
                     repository = repository,
                     playerManager = playerManager,
                     updateManager = updateManager,
                     lyricsRepository = lyricsRepository,
+                    settings = settings,
                     hasPermission = permissionGranted,
                     onRequestPermission = { requestPermissions() },
                     onPickLrc = { songId ->

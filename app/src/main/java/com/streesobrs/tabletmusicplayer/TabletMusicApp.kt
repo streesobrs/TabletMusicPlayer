@@ -1,6 +1,7 @@
 package com.streesobrs.tabletmusicplayer
 
 import android.app.Application
+import com.streesobrs.tabletmusicplayer.data.AppSettings
 import com.streesobrs.tabletmusicplayer.data.LyricsRepository
 import com.streesobrs.tabletmusicplayer.data.MusicRepository
 import com.streesobrs.tabletmusicplayer.playback.PlayerManager
@@ -16,9 +17,12 @@ class TabletMusicApp : Application() {
         private set
     lateinit var lyricsRepository: LyricsRepository
         private set
+    lateinit var settings: AppSettings
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        settings = AppSettings(this)
         repository = MusicRepository(this)
         playerManager = PlayerManager(this, repository)
         updateManager = UpdateManager(this)
