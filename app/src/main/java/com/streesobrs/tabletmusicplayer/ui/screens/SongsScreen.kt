@@ -2,6 +2,7 @@ package com.streesobrs.tabletmusicplayer.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -95,32 +96,79 @@ fun SongsScreen(
                 .fillMaxWidth()
                 .padding(start = 28.dp, end = 28.dp, top = 20.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(text = "歌曲", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (filtered.size == songs.size) "共 ${songs.size} 首歌曲" else "找到 ${filtered.size} / ${songs.size} 首歌曲",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val subtitle = if (filtered.size == songs.size) {
+                    "共 ${songs.size} 首歌曲"
+                } else {
+                    "找到 ${filtered.size} / ${songs.size} 首歌曲"
                 }
-                FilledTonalButton(
-                    onClick = { if (filtered.isNotEmpty()) onPlayAll(filtered, 0, true) },
-                    enabled = filtered.isNotEmpty(),
-                ) {
-                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("随机播放")
-                }
-                Spacer(Modifier.width(10.dp))
-                Button(
-                    onClick = { if (filtered.isNotEmpty()) onPlayAll(filtered, 0, false) },
-                    enabled = filtered.isNotEmpty(),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("播放全部")
+                // 手机竖屏宽度不够时改为上下排布，避免标题被按钮挤成一字一行
+                if (maxWidth < 480.dp) {
+                    Column {
+                        Text(
+                            text = "歌曲",
+                            style = MaterialTheme.typography.headlineMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilledTonalButton(
+                                onClick = { if (filtered.isNotEmpty()) onPlayAll(filtered, 0, true) },
+                                enabled = filtered.isNotEmpty(),
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("随机播放", maxLines = 1, softWrap = false)
+                            }
+                            Button(
+                                onClick = { if (filtered.isNotEmpty()) onPlayAll(filtered, 0, false) },
+                                enabled = filtered.isNotEmpty(),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("播放全部", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(text = "歌曲", style = MaterialTheme.typography.headlineMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { if (filtered.isNotEmpty()) onPlayAll(filtered, 0, true) },
+                            enabled = filtered.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("随机播放", maxLines = 1, softWrap = false)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            onClick = { if (filtered.isNotEmpty()) onPlayAll(filtered, 0, false) },
+                            enabled = filtered.isNotEmpty(),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("播放全部", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
 

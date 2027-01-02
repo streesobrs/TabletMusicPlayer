@@ -52,9 +52,17 @@ object MusicUtils {
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.YEAR,
             MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.DISPLAY_NAME
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.MIME_TYPE,
         )
+        // IS_MUSIC 过滤非音乐音频；铃声/闹钟/通知/播客/有声书即使被标成音乐也排除
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
+            "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_ALARM} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_PODCAST} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_AUDIOBOOK} = 0 AND " +
             "${MediaStore.Audio.Media.DURATION} >= ?"
         val selectionArgs = arrayOf(MIN_DURATION_MS.toString())
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
@@ -83,6 +91,8 @@ object MusicUtils {
             val yearIndex = c.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
             val dateAddedIndex = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
             val nameIndex = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val relativePathIndex = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+            val mimeIndex = c.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
 
             while (c.moveToNext()) {
                 val id = c.getLong(idIndex)
@@ -90,6 +100,16 @@ object MusicUtils {
                 val rawArtist = c.getString(artistIndex)
                 val rawAlbum = c.getString(albumIndex)
                 val displayName = c.getString(nameIndex).orEmpty()
+
+                // 排除通话录音、录音机、语音备忘录等非音乐音频
+                if (AudioFilter.isRecording(
+                        relativePath = c.getString(relativePathIndex),
+                        album = rawAlbum,
+                        displayName = displayName,
+                        mimeType = c.getString(mimeIndex),
+                    )
+                ) continue
+
                 val title = rawTitle?.takeIf { it.isNotBlank() } ?: displayName.substringBeforeLast('.')
                 val artist = rawArtist?.takeIf { it.isNotBlank() && it != UNKNOWN_ARTIST } ?: "未知歌手"
                 val album = rawAlbum?.takeIf { it.isNotBlank() && it != UNKNOWN_ARTIST } ?: "未知专辑"
