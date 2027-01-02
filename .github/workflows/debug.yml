@@ -47,13 +47,27 @@ jobs:
 
       - name: 读取版本号
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           VERSION_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
-          DEBUG_NAME="${VERSION_NAME}-debug.${GITHUB_RUN_NUMBER}"
+          # 从上一次 debug-latest 正文读取序号；VERSION_NAME 变更时从 1 重新开始
+          LAST_VERSION=""
+          if gh release view debug-latest --json body --jq '.body' > "$RUNNER_TEMP/last_debug_body.txt" 2>/dev/null; then
+            LAST_VERSION=$(grep -m1 '^VERSION:' "$RUNNER_TEMP/last_debug_body.txt" | sed 's/^VERSION:[[:space:]]*//' | tr -d '\r')
+          fi
+          LAST_MAIN="${LAST_VERSION%%-debug.*}"
+          LAST_NUM="${LAST_VERSION##*-debug.}"
+          if [[ "$LAST_MAIN" == "$VERSION_NAME" && "$LAST_NUM" =~ ^[0-9]+$ ]]; then
+            DEBUG_NUM=$((LAST_NUM + 1))
+          else
+            DEBUG_NUM=1
+          fi
+          DEBUG_NAME="${VERSION_NAME}-debug.${DEBUG_NUM}"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "debugName=$DEBUG_NAME" >> "$GITHUB_OUTPUT"
-          echo "本次 Debug 测试版：$DEBUG_NAME"
+          echo "本次 Debug 测试版：$DEBUG_NAME（上一版：$LAST_VERSION）"
 
       - name: 运行单元测试
         run: ./gradlew :app:testDebugUnitTest --console=plain
@@ -131,7 +145,7 @@ jobs:
             > 由 master 分支每次推送自动构建的 Debug 安装包，功能最新但可能不稳定。
             > 版本号：${{ steps.version.outputs.debugName }}
             > 提交：${{ github.sha }}
-            > 构建号：${{ github.run_number }}
+            > Actions 运行号：${{ github.run_number }}
           prerelease: true
           make_latest: 'false'
           overwrite_files: true

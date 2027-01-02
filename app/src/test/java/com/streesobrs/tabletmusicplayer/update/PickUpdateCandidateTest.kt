@@ -31,10 +31,10 @@ class PickUpdateCandidateTest {
     }
 
     @Test
-    fun debugChannelKeepsDebugForSameMainVersion() {
+    fun debugChannelPrefersReleaseForSameMainVersion() {
         val debug = info("0.0.2-debug.3")
         val release = info("0.0.2")
-        assertEquals(debug, pickUpdateCandidate(UpdateChannel.DEBUG, debug, release))
+        assertEquals(release, pickUpdateCandidate(UpdateChannel.DEBUG, debug, release))
     }
 
     @Test

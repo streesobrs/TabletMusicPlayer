@@ -55,6 +55,17 @@ class VersionUtilsTest {
     }
 
     @Test
+    fun releaseTimelineOrder() {
+        val timeline = listOf("0.0.2", "0.0.3-debug.1", "0.0.3-debug.2", "0.0.3", "0.0.4-debug.1")
+        for (i in 1 until timeline.size) {
+            assertTrue(
+                "${timeline[i - 1]} should be older than ${timeline[i]}",
+                compareVersions(timeline[i - 1], timeline[i]) < 0,
+            )
+        }
+    }
+
+    @Test
     fun numericNotLexicalComparison() {
         assertTrue(compareVersions("0.0.10", "0.0.9") > 0)
         assertTrue(compareVersions("0.10.0", "0.9.0") > 0)

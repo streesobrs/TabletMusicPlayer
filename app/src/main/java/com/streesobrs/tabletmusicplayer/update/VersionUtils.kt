@@ -31,8 +31,9 @@ fun compareMainVersions(a: String, b: String): Int =
 /**
  * 按更新渠道从测试版 / 正式版两个候选中选出应推送的版本：
  * - 正式版渠道只看正式版；
- * - 测试版渠道默认看 debug-latest，但若正式版的主版本更高（说明正式版已领先测试版），
- *   则推送正式版，避免测试版用户漏掉新发布的正式版。
+ * - 测试版渠道按版本顺序取更高的一个（`0.0.3 > 0.0.3-debug.2`，
+ *   `0.0.4-debug.1 > 0.0.3`），与发布顺序
+ *   `0.0.2 → 0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1` 保持一致。
  */
 fun pickUpdateCandidate(
     channel: UpdateChannel,
@@ -41,9 +42,9 @@ fun pickUpdateCandidate(
 ): UpdateInfo? = when (channel) {
     UpdateChannel.RELEASE -> release
     UpdateChannel.DEBUG -> when {
-        release == null -> debug
         debug == null -> release
-        compareMainVersions(release.versionName, debug.versionName) > 0 -> release
+        release == null -> debug
+        compareVersions(release.versionName, debug.versionName) >= 0 -> release
         else -> debug
     }
 }

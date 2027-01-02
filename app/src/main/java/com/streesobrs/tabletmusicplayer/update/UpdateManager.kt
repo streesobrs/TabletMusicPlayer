@@ -161,7 +161,7 @@ class UpdateManager(context: Context) {
                 val info = withContext(Dispatchers.IO) { fetchLatestForChannel(channel) }
                 // 检查期间用户切换了渠道，丢弃过期结果
                 if (_channel.value != channel) return@launch
-                if (info != null && isNewerVersion(info.versionName, currentVersionName, channel)) {
+                if (info != null && isNewerVersion(info.versionName, currentVersionName)) {
                     _state.update { it.copy(status = UpdateStatus.Available(info), dialogVisible = true) }
                 } else {
                     _state.update { it.copy(status = UpdateStatus.UpToDate, dialogVisible = false) }
@@ -185,24 +185,9 @@ class UpdateManager(context: Context) {
         }
     }
 
-    /**
-     * 判断远端版本相对当前安装版本是否应当提示更新。
-     * - 主版本号更高：提示；
-     * - 主版本号相同：
-     *   - Release 渠道：只有远端是同一主版本的正式版（当前装的是更早的 debug 包）才提示，便于从测试版切回正式版；
-     *   - Debug 渠道：当前是正式版时视为可切换到测试版；当前已是 debug 包则按后缀里的构建号比较。
-     */
-    private fun isNewerVersion(infoVersion: String, current: String, channel: UpdateChannel): Boolean {
-        val mainCmp = compareMainVersions(infoVersion, current)
-        if (mainCmp != 0) return mainCmp > 0
-        return when (channel) {
-            UpdateChannel.RELEASE -> compareVersions(infoVersion, current) > 0
-            UpdateChannel.DEBUG -> {
-                if (!current.contains(DEBUG_SUFFIX, ignoreCase = true)) true
-                else compareVersions(infoVersion, current) > 0
-            }
-        }
-    }
+    /** 判断远端版本是否排在已安装版本之后：0.0.2 → 0.0.3-debug.N → 0.0.3 → 0.0.4-debug.1 */
+    private fun isNewerVersion(infoVersion: String, current: String): Boolean =
+        compareVersions(infoVersion, current) > 0
 
     /** 重新展示更新弹窗（例如用户之前点了“稍后”）。 */
     fun showDialog() {
@@ -597,8 +582,6 @@ class UpdateManager(context: Context) {
         private const val DEBUG_MANIFEST_URL = "$GITHUB_WEB/releases/download/$DEBUG_LATEST_TAG/update.json"
         /** Debug 预发布正文中标记版本号的行前缀。 */
         private const val DEBUG_VERSION_PREFIX = "VERSION:"
-        /** 测试版 versionName 的后缀，如 0.0.1-debug.12。 */
-        private const val DEBUG_SUFFIX = "-debug"
 
         private const val PREFS_NAME = "update_prefs"
         private const val KEY_CHANNEL = "channel"
