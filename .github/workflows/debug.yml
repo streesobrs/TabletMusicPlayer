@@ -163,29 +163,50 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # GitHub 删除 / 覆盖资产偶发 500：先删除旧清单再上传，失败重试
-          for attempt in 1 2 3; do
-            ids=$(gh release view debug-latest --json assets --jq '.assets[] | select(.name == "update.json") | .id' 2>/dev/null) || ids=""
-            if [ -z "$ids" ]; then break; fi
-            delete_ok=1
-            for id in $ids; do
+          # 先删除旧清单再上传，避免同名资产冲突或客户端读到旧清单。
+          # 注意：gh release view --json assets 的 .id 是 GraphQL node_id（RA_...），
+          # REST 删除接口需要数字资产 ID，因此从 apiUrl 末尾提取。
+          delete_old_manifest() {
+            local urls url id ok=1
+            urls=$(gh release view debug-latest --json assets --jq '.assets[] | select(.name == "update.json") | .apiUrl' 2>/dev/null) || urls=""
+            if [ -z "$urls" ]; then
+              return 0
+            fi
+            for url in $urls; do
+              id="${url##*/}"
+              if [[ ! "$id" =~ ^[0-9]+$ ]]; then
+                echo "无法解析 update.json 资产 ID：$url"
+                ok=0
+                continue
+              fi
               if ! gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" >/dev/null; then
-                delete_ok=0
+                ok=0
               fi
             done
-            if [ "$delete_ok" -eq 1 ]; then break; fi
-            echo "第 $attempt 次删除旧 update.json 失败，重试…"
-            sleep 3
-          done
+            if [ "$ok" -eq 1 ]; then
+              return 0
+            fi
+            return 1
+          }
+
+          uploaded=0
           for attempt in 1 2 3; do
+            if ! delete_old_manifest; then
+              echo "第 $attempt 次删除旧 update.json 失败，重试…"
+              sleep 3
+              continue
+            fi
             if gh release upload debug-latest dist-debug/update.json; then
-              exit 0
+              uploaded=1
+              break
             fi
             echo "第 $attempt 次上传 update.json 失败，重试…"
             sleep 3
           done
-          echo "update.json 上传失败，终止发布以避免客户端读到旧清单"
-          exit 1
+          if [ "$uploaded" -ne 1 ]; then
+            echo "update.json 上传失败，终止发布以避免客户端读到旧清单"
+            exit 1
+          fi
 
       - name: 清理旧版本 Debug APK 资产
         env:
