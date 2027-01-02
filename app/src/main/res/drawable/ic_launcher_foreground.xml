@@ -4,38 +4,51 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 白色双联音符：自适应图标前景（位于 66dp 安全区内），同时作为单色主题图标 -->
-    <group
-        android:translateX="-2.5"
-        android:translateY="-1">
-        <!-- 左侧符头 -->
+    <!-- 柔和投影层：让白色音符在浅色背景上更轻盈立体 -->
+    <group android:translateY="2.6">
         <group
-            android:pivotX="41"
-            android:pivotY="68.5"
+            android:pivotX="57"
+            android:pivotY="68"
             android:rotation="-20">
             <path
-                android:fillColor="#FFFFFFFF"
-                android:pathData="M32.4,68.5a8.6,6.3 0 1,0 17.2,0a8.6,6.3 0 1,0 -17.2,0z" />
+                android:fillColor="#263B7AA0"
+                android:pathData="M47,68a10,7.5 0 1,0 20,0a10,7.5 0 1,0 -20,0z" />
         </group>
-        <!-- 右侧符头 -->
-        <group
-            android:pivotX="71"
-            android:pivotY="61.5"
-            android:rotation="-20">
-            <path
-                android:fillColor="#FFFFFFFF"
-                android:pathData="M62.4,61.5a8.6,6.3 0 1,0 17.2,0a8.6,6.3 0 1,0 -17.2,0z" />
-        </group>
-        <!-- 符干 -->
         <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M46.6,39h4.2v27h-4.2z" />
+            android:fillColor="#263B7AA0"
+            android:pathData="M63.8,33.2c0,-1.8 1.4,-3.2 3.2,-3.2s3.2,1.4 3.2,3.2v33.4h-6.4z" />
         <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M76.4,32h4.2v27h-4.2z" />
-        <!-- 符梁 -->
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M46.6,39L80.6,32L80.6,40.6L46.6,47.6z" />
+            android:fillColor="#263B7AA0"
+            android:pathData="M68.6,31.2c9.6,3.2 14.8,9.8 13.8,19.2c-0.3,2.7 -1.4,5.1 -3.2,6.9c0.8,-7.4 -2.3,-12.8 -10.6,-16.2z" />
     </group>
+
+    <!-- 左侧柔和声波弧线 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M41,47c-3.6,3.6 -5.4,8.2 -5.4,12.8s1.8,9.2 5.4,12.8"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M34,40c-5.2,5 -7.8,11.4 -7.8,17.8s2.6,12.8 7.8,17.8"
+        android:strokeColor="#80FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+
+    <!-- 圆润八分音符主体（位于 66dp 安全区内） -->
+    <group
+        android:pivotX="57"
+        android:pivotY="68"
+        android:rotation="-20">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M47,68a10,7.5 0 1,0 20,0a10,7.5 0 1,0 -20,0z" />
+    </group>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M63.8,33.2c0,-1.8 1.4,-3.2 3.2,-3.2s3.2,1.4 3.2,3.2v33.4h-6.4z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M68.6,31.2c9.6,3.2 14.8,9.8 13.8,19.2c-0.3,2.7 -1.4,5.1 -3.2,6.9c0.8,-7.4 -2.3,-12.8 -10.6,-16.2z" />
 </vector>

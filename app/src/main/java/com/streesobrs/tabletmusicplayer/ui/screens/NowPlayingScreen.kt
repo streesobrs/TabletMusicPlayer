@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
@@ -40,6 +43,8 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,10 +79,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.streesobrs.tabletmusicplayer.data.model.Music
+import com.streesobrs.tabletmusicplayer.playback.EqualizerState
 import com.streesobrs.tabletmusicplayer.playback.PlayerState
 import com.streesobrs.tabletmusicplayer.ui.components.AlbumArt
+import com.streesobrs.tabletmusicplayer.ui.components.EqualizerSheet
+import com.streesobrs.tabletmusicplayer.ui.components.LyricsView
+import com.streesobrs.tabletmusicplayer.ui.components.PlaybackSpeedSheet
+import com.streesobrs.tabletmusicplayer.ui.components.SleepTimerSheet
 import com.streesobrs.tabletmusicplayer.ui.components.rememberAlbumArt
 import com.streesobrs.tabletmusicplayer.ui.theme.gradientFor
+import com.streesobrs.tabletmusicplayer.util.Lyrics
 import com.streesobrs.tabletmusicplayer.util.MusicUtils
 import androidx.compose.foundation.isSystemInDarkTheme
 
@@ -98,6 +109,20 @@ fun NowPlayingScreen(
     onShare: (Music) -> Unit,
     onJumpTo: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onSetSleepTimerMinutes: (Long) -> Unit,
+    onSetSleepTimerUntilEndOfSong: () -> Unit,
+    onCancelSleepTimer: () -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit,
+    lyrics: Lyrics? = null,
+    lyricsLoading: Boolean = false,
+    hasCustomLrc: Boolean = false,
+    onPickLrc: () -> Unit = {},
+    onClearCustomLrc: () -> Unit = {},
+    equalizerState: EqualizerState = EqualizerState(),
+    onEqualizerPreset: (Int) -> Unit = {},
+    onEqualizerBand: (Int, Int) -> Unit = { _, _ -> },
+    onEqualizerEnabled: (Boolean) -> Unit = {},
+    embedded: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val song = state.current ?: return
@@ -111,6 +136,10 @@ fun NowPlayingScreen(
 
     var dragValue by remember { mutableStateOf<Float?>(null) }
     var showQueue by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
     LaunchedEffect(song.id) { dragValue = null }
 
     Box(
@@ -121,22 +150,28 @@ fun NowPlayingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .then(
+                    if (embedded) Modifier
+                    else Modifier.statusBarsPadding().navigationBarsPadding()
+                ),
         ) {
             // 顶栏
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = if (embedded) 8.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "收起",
-                        modifier = Modifier.size(32.dp),
-                    )
+                if (embedded) {
+                    Spacer(Modifier.size(48.dp))
+                } else {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "收起",
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
                 }
                 Column(
                     modifier = Modifier.weight(1f),
@@ -155,12 +190,22 @@ fun NowPlayingScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = { showQueue = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
-                        contentDescription = "播放队列",
-                        modifier = Modifier.size(28.dp),
-                    )
+                Row {
+                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = "歌词",
+                            tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    IconButton(onClick = { showQueue = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.QueueMusic,
+                            contentDescription = "播放队列",
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
             }
 
@@ -170,7 +215,19 @@ fun NowPlayingScreen(
                     .fillMaxWidth(),
             ) {
                 val wide = maxWidth >= 720.dp
-                if (wide) {
+                if (showLyrics) {
+                    LyricsView(
+                        lyrics = lyrics,
+                        isLoading = lyricsLoading,
+                        positionMs = state.positionMs,
+                        hasCustomLrc = hasCustomLrc,
+                        onSeek = onSeek,
+                        onPickLrc = onPickLrc,
+                        onClearCustomLrc = onClearCustomLrc,
+                        onBack = { showLyrics = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (wide) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -190,7 +247,8 @@ fun NowPlayingScreen(
                                 songUri = song.uri,
                                 modifier = Modifier
                                     .size(side)
-                                    .shadow(28.dp, RoundedCornerShape(32.dp)),
+                                    .shadow(28.dp, RoundedCornerShape(32.dp))
+                                    .clickable { showLyrics = true },
                                 cornerRadius = 32.dp,
                                 iconFraction = 0.34f,
                             )
@@ -211,6 +269,9 @@ fun NowPlayingScreen(
                             onToggleFavorite = { onToggleFavorite(song) },
                             onAddToPlaylist = { onAddToPlaylist(song) },
                             onShare = { onShare(song) },
+                            onOpenSleepTimer = { showSleepTimer = true },
+                            onOpenSpeed = { showSpeed = true },
+                            onOpenEqualizer = { showEqualizer = true },
                         )
                     }
                 } else {
@@ -228,7 +289,8 @@ fun NowPlayingScreen(
                             modifier = Modifier
                                 .fillMaxWidth(0.82f)
                                 .aspectRatio(1f)
-                                .shadow(22.dp, RoundedCornerShape(28.dp)),
+                                .shadow(22.dp, RoundedCornerShape(28.dp))
+                                .clickable { showLyrics = true },
                             cornerRadius = 28.dp,
                             iconFraction = 0.34f,
                         )
@@ -249,6 +311,9 @@ fun NowPlayingScreen(
                             onToggleFavorite = { onToggleFavorite(song) },
                             onAddToPlaylist = { onAddToPlaylist(song) },
                             onShare = { onShare(song) },
+                            onOpenSleepTimer = { showSleepTimer = true },
+                            onOpenSpeed = { showSpeed = true },
+                            onOpenEqualizer = { showEqualizer = true },
                         )
                         Spacer(Modifier.height(16.dp))
                     }
@@ -267,9 +332,35 @@ fun NowPlayingScreen(
                 onRemove = onRemoveFromQueue,
             )
         }
+        if (showSleepTimer) {
+            SleepTimerSheet(
+                state = state,
+                onDismiss = { showSleepTimer = false },
+                onSelectMinutes = onSetSleepTimerMinutes,
+                onUntilEndOfSong = onSetSleepTimerUntilEndOfSong,
+                onCancel = onCancelSleepTimer,
+            )
+        }
+        if (showSpeed) {
+            PlaybackSpeedSheet(
+                state = state,
+                onDismiss = { showSpeed = false },
+                onSelectSpeed = onSetPlaybackSpeed,
+            )
+        }
+        if (showEqualizer) {
+            EqualizerSheet(
+                state = equalizerState,
+                onDismiss = { showEqualizer = false },
+                onPreset = onEqualizerPreset,
+                onBand = onEqualizerBand,
+                onEnabled = onEqualizerEnabled,
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NowPlayingDetails(
     song: Music,
@@ -286,6 +377,9 @@ private fun NowPlayingDetails(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onShare: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onOpenEqualizer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val progress = dragValue ?: state.progress
@@ -409,17 +503,65 @@ private fun NowPlayingDetails(
 
         Spacer(Modifier.height(4.dp))
 
-        Row(
+        val timer = state.sleepTimer
+        val speedCustom = kotlin.math.abs(state.playbackSpeed - 1f) > 0.01f
+        if (timer != null || speedCustom) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (timer != null) {
+                    val text = if (timer.untilEndOfSong) {
+                        "定时 · 播完本曲"
+                    } else {
+                        "定时 · ${MusicUtils.formatDuration(state.sleepRemainingMs)}"
+                    }
+                    Icon(Icons.Rounded.Timer, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                if (timer != null && speedCustom) {
+                    Text("  ·  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (speedCustom) {
+                    Icon(Icons.Rounded.Speed, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${state.playbackSpeed}x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+            TextButton(onClick = onOpenSleepTimer) {
+                Icon(Icons.Rounded.Timer, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("定时关闭")
+            }
+            TextButton(onClick = onOpenSpeed) {
+                Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("倍速")
+            }
+            TextButton(onClick = onOpenEqualizer) {
+                Icon(Icons.Rounded.Equalizer, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("音效")
+            }
             TextButton(onClick = onAddToPlaylist) {
-                Icon(Icons.Rounded.PlaylistAdd, null, Modifier.size(20.dp))
+                Icon(Icons.Rounded.PlaylistAdd, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("添加到歌单")
             }
-            Spacer(Modifier.width(10.dp))
             TextButton(onClick = onShare) {
                 Icon(Icons.Rounded.Share, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))

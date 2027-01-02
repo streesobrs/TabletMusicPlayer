@@ -2,13 +2,17 @@ package com.streesobrs.tabletmusicplayer.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.streesobrs.tabletmusicplayer.data.MusicRepository
@@ -38,6 +42,9 @@ data class PlayerState(
     val queueIndex: Int = -1,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val playbackSpeed: Float = 1f,
+    val sleepTimer: SleepTimer? = null,
+    val sleepRemainingMs: Long = 0L,
 ) {
     val progress: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -71,12 +78,31 @@ class PlayerManager(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val _equalizerState = MutableStateFlow(EqualizerState())
+    val equalizerState: StateFlow<EqualizerState> = _equalizerState.asStateFlow()
+
+    private val sessionListener = object : MediaController.Listener {
+        override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+            _equalizerState.value = EqualizerState.fromBundle(extras)
+        }
+    }
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private var playbackSpeed: Float = prefs.getFloat(KEY_PLAYBACK_SPEED, 1f).coerceIn(MIN_SPEED, MAX_SPEED)
+    private var sleepTimer: SleepTimer? = null
+
     private val controllerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = refreshState()
 
         override fun onPlaybackStateChanged(playbackState: Int) = refreshState()
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val timer = sleepTimer
+            if (timer?.untilEndOfSong == true && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                sleepTimer = null
+                controller?.pause()
+                _messages.tryEmit("定时关闭已到，已暂停播放")
+            }
             val song = resolveCurrent()
             if (song != null) repository.recordPlay(song.id)
             _state.update {
@@ -115,7 +141,9 @@ class PlayerManager(
     fun connect() {
         if (controller != null || controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(sessionListener)
+            .buildAsync()
         controllerFuture = future
         future.addListener({
             if (future.isCancelled) return@addListener
@@ -123,6 +151,8 @@ class PlayerManager(
                 val c = future.get()
                 controller = c
                 c.addListener(controllerListener)
+                _equalizerState.value = EqualizerState.fromBundle(c.sessionExtras)
+                c.playbackParameters = PlaybackParameters(playbackSpeed)
                 rebuildQueueFromController()
                 refreshState()
                 startTicker()
@@ -275,6 +305,70 @@ class PlayerManager(
         refreshState()
     }
 
+    /** 设置播放速度（0.5x ~ 2.0x），并持久化到本机 */
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+        playbackSpeed = clamped
+        controller?.playbackParameters = PlaybackParameters(clamped)
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, clamped).apply()
+        refreshState()
+    }
+
+    /** 启动倒计时定时关闭（分钟）；传 null 或 0 表示取消 */
+    fun setSleepTimerMinutes(minutes: Long) {
+        if (minutes <= 0L) {
+            cancelSleepTimer()
+            return
+        }
+        sleepTimer = SleepTimer.forDuration(minutes, SystemClock.elapsedRealtime())
+        _messages.tryEmit("已设置 ${minutes} 分钟后停止播放")
+        refreshState()
+    }
+
+    /** 播完当前歌曲后暂停 */
+    fun setSleepTimerUntilEndOfSong() {
+        sleepTimer = SleepTimer.untilEndOfSong()
+        _messages.tryEmit("将在当前歌曲播完后停止")
+        refreshState()
+    }
+
+    fun cancelSleepTimer() {
+        if (sleepTimer == null) return
+        sleepTimer = null
+        _messages.tryEmit("已取消定时关闭")
+        refreshState()
+    }
+
+    fun setEqualizerPreset(preset: Int) = sendEqualizerCommand(
+        EqualizerState.CMD_SET_PRESET,
+        Bundle().apply { putInt(EqualizerState.ARG_PRESET, preset) },
+    )
+
+    fun setEqualizerBand(band: Int, level: Int) = sendEqualizerCommand(
+        EqualizerState.CMD_SET_BAND,
+        Bundle().apply {
+            putInt(EqualizerState.ARG_BAND, band)
+            putInt(EqualizerState.ARG_LEVEL, level)
+        },
+    )
+
+    fun setEqualizerEnabled(enabled: Boolean) = sendEqualizerCommand(
+        EqualizerState.CMD_SET_ENABLED,
+        Bundle().apply { putBoolean(EqualizerState.ARG_ENABLED, enabled) },
+    )
+
+    private fun sendEqualizerCommand(action: String, args: Bundle) {
+        val future = controller?.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args) ?: return
+        future.addListener(
+            {
+                controller?.let { c ->
+                    _equalizerState.value = EqualizerState.fromBundle(c.sessionExtras)
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+    }
+
     private fun resolveCurrent(): Music? {
         val c = controller ?: return null
         val index = c.currentMediaItemIndex
@@ -301,6 +395,7 @@ class PlayerManager(
         val index = c.currentMediaItemIndex
         val current = resolveCurrent()
         val duration = c.duration.let { if (it != C.TIME_UNSET && it > 0L) it else current?.duration ?: 0L }
+        val timer = sleepTimer
         _state.update {
             it.copy(
                 current = current ?: it.current,
@@ -311,6 +406,9 @@ class PlayerManager(
                 queueIndex = index,
                 shuffle = c.shuffleModeEnabled,
                 repeatMode = c.repeatMode,
+                playbackSpeed = c.playbackParameters.speed,
+                sleepTimer = timer,
+                sleepRemainingMs = timer?.displayRemainingMs(SystemClock.elapsedRealtime()) ?: 0L,
             )
         }
     }
@@ -319,6 +417,12 @@ class PlayerManager(
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (isActive) {
+                val timer = sleepTimer
+                if (timer != null && timer.isExpired(SystemClock.elapsedRealtime())) {
+                    sleepTimer = null
+                    controller?.pause()
+                    _messages.tryEmit("定时关闭已到，已暂停播放")
+                }
                 refreshState()
                 delay(PROGRESS_INTERVAL_MS)
             }
@@ -340,5 +444,9 @@ class PlayerManager(
     companion object {
         private const val PROGRESS_INTERVAL_MS = 500L
         private const val RESTART_THRESHOLD_MS = 3_000L
+        private const val MIN_SPEED = 0.5f
+        private const val MAX_SPEED = 2.0f
+        private const val PREFS_NAME = "player_prefs"
+        private const val KEY_PLAYBACK_SPEED = "playback_speed"
     }
 }

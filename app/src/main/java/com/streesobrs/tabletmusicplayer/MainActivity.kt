@@ -19,8 +19,10 @@ class MainActivity : ComponentActivity() {
     private val repository get() = app.repository
     private val playerManager get() = app.playerManager
     private val updateManager get() = app.updateManager
+    private val lyricsRepository get() = app.lyricsRepository
 
     private var permissionGranted by mutableStateOf(false)
+    private var pendingLrcSongId: Long? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -28,6 +30,15 @@ class MainActivity : ComponentActivity() {
         val granted = repository.hasAudioPermission()
         permissionGranted = granted
         if (granted) repository.refresh()
+    }
+
+    /** 选择本地 .lrc 文件关联到当前歌曲 */
+    private val lrcLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val songId = pendingLrcSongId
+        pendingLrcSongId = null
+        if (uri != null && songId != null) {
+            lyricsRepository.registerCustomLrc(songId, uri)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,8 +54,13 @@ class MainActivity : ComponentActivity() {
                     repository = repository,
                     playerManager = playerManager,
                     updateManager = updateManager,
+                    lyricsRepository = lyricsRepository,
                     hasPermission = permissionGranted,
                     onRequestPermission = { requestPermissions() },
+                    onPickLrc = { songId ->
+                        pendingLrcSongId = songId
+                        lrcLauncher.launch(arrayOf("text/plain", "*/*"))
+                    },
                 )
             }
         }

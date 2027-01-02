@@ -12,11 +12,13 @@
 - **本地曲库**：基于 MediaStore 扫描设备音频（Android 10+ 分区存储，无需 `DATA` 路径），支持读取内嵌专辑封面与 ID3 标签
 - **播放**：后台播放（`MediaSessionService` 前台服务）、通知栏 / 锁屏 / 耳机按键控制、随机播放、循环（关 / 列表 / 单曲）
 - **全屏正在播放页**：封面主色渐变背景、可拖动进度条、播放队列弹层（点歌跳转 / 移出队列）
+- **歌词显示**：自动读取音频内嵌歌词（MP3 ID3 USLT / FLAC VORBIS_COMMENT）、同目录同名 `.lrc`，也可手动选择本地 `.lrc` 关联到歌曲；按播放进度高亮并自动滚动，点击歌词行可跳转
+- **播放增强**：定时关闭（15 / 30 / 45 / 60 分钟或播完当前歌曲）、播放速度 0.5x–2.0x、系统音效均衡器（预设与多频段调节，设备不支持时自动降级）
 - **浏览与整理**：歌曲搜索与 5 种排序、专辑网格与详情、歌手列表与详情、我的收藏、最近播放、自建歌单（新建 / 重命名 / 删除 / 移除歌曲）
-- **自适应布局**：宽度 ≥ 600dp 使用左侧 `NavigationRail`，窄屏使用底部 `NavigationBar`；底部常驻迷你播放条
+- **自适应布局**：宽度 ≥ 600dp 使用左侧 `NavigationRail`，窄屏使用底部 `NavigationBar`；底部常驻迷你播放条；宽度 ≥ 960dp 的「歌曲」页采用左侧列表 + 右侧常驻播放面板的双栏布局（复用播放页全部功能）
 - **深色模式**：Material 3 明暗两套配色，跟随系统深浅色自动切换
 - **应用内更新**：启动时静默检查 GitHub Releases，发现新版本弹窗展示更新日志，应用内下载 APK 并调起系统安装（需允许一次「安装未知应用」），也可在「设置 → 检查更新」手动检查
-- **本地持久化**：收藏、最近播放、自建歌单保存在 SharedPreferences（JSON）
+- **本地持久化**：收藏、最近播放、自建歌单、播放速度、均衡器设置、`.lrc` 关联保存在 SharedPreferences
 
 ## 下载安装
 
@@ -214,21 +216,28 @@ app/src/main/java/com/streesobrs/tabletmusicplayer/
 ├── TabletMusicApp.kt          # Application（持有 Repository / PlayerManager / UpdateManager）
 ├── data/
 │   ├── MusicRepository.kt     # 扫描 MediaStore、专辑/歌手分组、收藏/最近/歌单持久化
+│   ├── LyricsRepository.kt    # 内嵌歌词 / 同目录 .lrc / 手动关联 .lrc 的读取与缓存
 │   └── model/Music.kt         # 歌曲模型与分组模型
 ├── playback/
 │   ├── PlaybackService.kt     # Media3 MediaSessionService
-│   └── PlayerManager.kt       # MediaController 封装、播放状态 StateFlow、队列/随机/循环
+│   ├── PlayerManager.kt       # MediaController 封装、播放状态 StateFlow、队列/随机/循环/定时/倍速
+│   ├── SleepTimer.kt          # 定时关闭纯状态模型
+│   ├── EqualizerController.kt # 系统 Equalizer 封装与持久化
+│   └── EqualizerState.kt      # 均衡器界面状态与 MediaSession 命令常量
 ├── update/
 │   ├── UpdateManager.kt       # GitHub Release 检查、APK 下载校验、调起安装、状态流
 │   └── VersionUtils.kt        # 语义化版本比较（有单元测试覆盖）
 ├── ui/
 │   ├── App.kt                 # 导航结构、自适应导航栏、全局状态
 │   ├── theme/Theme.kt         # Material 3 主题与配色
-│   ├── components/            # 通用组件（封面、按钮、迷你播放条、更新弹窗等）
+│   ├── components/            # 通用组件（封面、迷你播放条、歌词视图、定时/倍速/均衡器弹层等）
 │   └── screens/               # 首页 / 歌曲 / 专辑 / 歌手 / 歌单 / 设置 / 正在播放
 └── util/
     ├── MusicUtils.kt          # 时长/文件名等格式化工具
-    └── AlbumArtLoader.kt      # 专辑封面加载与缓存
+    ├── AlbumArtLoader.kt      # 专辑封面加载与缓存
+    ├── AudioFilter.kt         # 录音等非音乐音频过滤
+    ├── LrcParser.kt           # LRC 时间轴解析与当前行定位
+    └── EmbeddedLyricsReader.kt # ID3 USLT / FLAC VORBIS_COMMENT 内嵌歌词读取
 ```
 
 ```
@@ -247,6 +256,7 @@ version.properties             # 版本号唯一来源
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 后台播放前台服务 |
 | `POST_NOTIFICATIONS`（Android 13+） | 展示通知栏播放控制 |
 | `WAKE_LOCK` | 后台/息屏播放时保持唤醒 |
+| `MODIFY_AUDIO_SETTINGS` | 设置系统音效均衡器 |
 | `INTERNET` | 仅用于检查更新与下载新版本 APK（GitHub Releases） |
 | `REQUEST_INSTALL_PACKAGES` | 安装应用内下载的新版本 APK（首次需用户在系统设置中授权） |
 
@@ -254,7 +264,6 @@ version.properties             # 版本号唯一来源
 
 ## 后续可做
 
-- 歌词显示（读取内嵌歌词 / `.lrc`）
-- 均衡器
-- 播放速度调节、定时关闭
-- 平板双栏布局（列表 + 播放详情并排）
+- 桌面小组件与锁屏歌词
+- 按文件夹浏览与批量管理
+- Chromecast / DLNA 投送播放

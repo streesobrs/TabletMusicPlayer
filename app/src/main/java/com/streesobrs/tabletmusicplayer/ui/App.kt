@@ -11,11 +11,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +77,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streesobrs.tabletmusicplayer.data.AlbumGroup
 import com.streesobrs.tabletmusicplayer.data.ArtistGroup
+import com.streesobrs.tabletmusicplayer.data.LyricsRepository
 import com.streesobrs.tabletmusicplayer.data.MusicRepository
 import com.streesobrs.tabletmusicplayer.data.Playlist
 import com.streesobrs.tabletmusicplayer.data.model.Music
@@ -94,6 +98,7 @@ import com.streesobrs.tabletmusicplayer.ui.screens.SongsScreen
 import com.streesobrs.tabletmusicplayer.ui.theme.gradientFor
 import com.streesobrs.tabletmusicplayer.update.UpdateManager
 import com.streesobrs.tabletmusicplayer.update.UpdateStatus
+import com.streesobrs.tabletmusicplayer.util.Lyrics
 import kotlinx.coroutines.launch
 
 enum class Section(val label: String, val icon: ImageVector) {
@@ -118,8 +123,10 @@ fun TabletMusicApp(
     repository: MusicRepository,
     playerManager: PlayerManager,
     updateManager: UpdateManager,
+    lyricsRepository: LyricsRepository,
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
+    onPickLrc: (Long) -> Unit,
 ) {
     val songs by repository.songs.collectAsStateWithLifecycle()
     val isLoading by repository.isLoading.collectAsStateWithLifecycle()
@@ -130,8 +137,27 @@ fun TabletMusicApp(
     val albums by repository.albums.collectAsStateWithLifecycle()
     val artists by repository.artists.collectAsStateWithLifecycle()
     val playerState by playerManager.state.collectAsStateWithLifecycle()
+    val equalizerState by playerManager.equalizerState.collectAsStateWithLifecycle()
     val updateState by updateManager.state.collectAsStateWithLifecycle()
     val updateChannel by updateManager.channel.collectAsStateWithLifecycle()
+    val lrcVersion by lyricsRepository.customLrcVersion.collectAsStateWithLifecycle()
+
+    val currentSong = playerState.current
+    var lyrics by remember { mutableStateOf<Lyrics?>(null) }
+    var lyricsLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(currentSong?.id, lrcVersion) {
+        if (currentSong == null) {
+            lyrics = null
+            lyricsLoading = false
+            return@LaunchedEffect
+        }
+        lyricsLoading = true
+        lyrics = lyricsRepository.load(currentSong)
+        lyricsLoading = false
+    }
+    val hasCustomLrc = remember(currentSong?.id, lrcVersion) {
+        currentSong?.id?.let { lyricsRepository.hasCustomLrc(it) } == true
+    }
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -213,6 +239,43 @@ fun TabletMusicApp(
     BackHandler(enabled = showNowPlaying) { showNowPlaying = false }
     BackHandler(enabled = !showNowPlaying && detail != null) { detail = null }
 
+    // 全屏与双栏右侧面板共用同一套播放界面，避免功能分叉
+    val nowPlayingContent: @Composable (embedded: Boolean, modifier: Modifier) -> Unit = { embedded, mod ->
+        NowPlayingScreen(
+            state = playerState,
+            favorites = favorites,
+            onClose = { showNowPlaying = false },
+            onToggle = { playerManager.togglePlayPause() },
+            onNext = { playerManager.next() },
+            onPrevious = { playerManager.previous() },
+            onSeek = { playerManager.seekTo(it) },
+            onToggleShuffle = { playerManager.toggleShuffle() },
+            onCycleRepeat = { playerManager.cycleRepeatMode() },
+            onToggleFavorite = toggleFavorite,
+            onAddToPlaylist = askAddToPlaylist,
+            onShare = { shareSong(context, it) },
+            onJumpTo = { playerManager.jumpToIndex(it) },
+            onRemoveFromQueue = { playerManager.removeFromQueue(it) },
+            onSetSleepTimerMinutes = { playerManager.setSleepTimerMinutes(it) },
+            onSetSleepTimerUntilEndOfSong = { playerManager.setSleepTimerUntilEndOfSong() },
+            onCancelSleepTimer = { playerManager.cancelSleepTimer() },
+            onSetPlaybackSpeed = { playerManager.setPlaybackSpeed(it) },
+            lyrics = lyrics,
+            lyricsLoading = lyricsLoading,
+            hasCustomLrc = hasCustomLrc,
+            onPickLrc = { playerState.current?.id?.let { songId -> onPickLrc(songId) } },
+            onClearCustomLrc = {
+                playerState.current?.id?.let { songId -> lyricsRepository.clearCustomLrc(songId) }
+            },
+            equalizerState = equalizerState,
+            onEqualizerPreset = { playerManager.setEqualizerPreset(it) },
+            onEqualizerBand = { band, level -> playerManager.setEqualizerBand(band, level) },
+            onEqualizerEnabled = { playerManager.setEqualizerEnabled(it) },
+            embedded = embedded,
+            modifier = mod,
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -220,6 +283,7 @@ fun TabletMusicApp(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
+            val splitView = useRail && maxWidth >= 960.dp && section == Section.SONGS && detail == null
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
@@ -246,6 +310,7 @@ fun TabletMusicApp(
                                         onClick = {
                                             section = item
                                             detail = null
+                                            showNowPlaying = false
                                         },
                                         icon = { Icon(item.icon, item.label) },
                                         label = { Text(item.label) },
@@ -272,6 +337,7 @@ fun TabletMusicApp(
                                     onClick = {
                                         section = item
                                         detail = null
+                                        showNowPlaying = false
                                     },
                                     icon = { Icon(item.icon, item.label) },
                                     label = { Text(item.label) },
@@ -397,21 +463,71 @@ fun TabletMusicApp(
                                         },
                                     )
 
-                                    Section.SONGS -> SongsScreen(
-                                        songs = songs,
-                                        favorites = favorites,
-                                        playerState = playerState,
-                                        isLoading = isLoading,
-                                        onPlayAll = playAll,
-                                        onPlayNext = playNext,
-                                        onAddToPlaylist = askAddToPlaylist,
-                                        onToggleFavorite = toggleFavorite,
-                                        onShare = { shareSong(context, it) },
-                                        onRescan = {
-                                            repository.refresh()
-                                            toast("正在重新扫描音乐库…")
-                                        },
-                                    )
+                                    Section.SONGS -> if (splitView) {
+                                        Row(Modifier.fillMaxSize()) {
+                                            SongsScreen(
+                                                songs = songs,
+                                                favorites = favorites,
+                                                playerState = playerState,
+                                                isLoading = isLoading,
+                                                onPlayAll = playAll,
+                                                onPlayNext = playNext,
+                                                onAddToPlaylist = askAddToPlaylist,
+                                                onToggleFavorite = toggleFavorite,
+                                                onShare = { shareSong(context, it) },
+                                                onRescan = {
+                                                    repository.refresh()
+                                                    toast("正在重新扫描音乐库…")
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            VerticalDivider()
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(400.dp)
+                                                    .fillMaxHeight(),
+                                            ) {
+                                                if (playerState.current != null) {
+                                                    nowPlayingContent(true, Modifier.fillMaxSize())
+                                                } else {
+                                                    Column(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        verticalArrangement = Arrangement.Center,
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.MusicNote,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(48.dp),
+                                                        )
+                                                        Spacer(Modifier.height(12.dp))
+                                                        Text(
+                                                            text = "点击左侧歌曲开始播放",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        SongsScreen(
+                                            songs = songs,
+                                            favorites = favorites,
+                                            playerState = playerState,
+                                            isLoading = isLoading,
+                                            onPlayAll = playAll,
+                                            onPlayNext = playNext,
+                                            onAddToPlaylist = askAddToPlaylist,
+                                            onToggleFavorite = toggleFavorite,
+                                            onShare = { shareSong(context, it) },
+                                            onRescan = {
+                                                repository.refresh()
+                                                toast("正在重新扫描音乐库…")
+                                            },
+                                        )
+                                    }
 
                                     Section.ALBUMS -> AlbumsScreen(
                                         albums = albums,
@@ -460,7 +576,7 @@ fun TabletMusicApp(
                         }
                         if (useRail) {
                             AnimatedVisibility(
-                                visible = playerState.current != null,
+                                visible = playerState.current != null && !splitView,
                                 enter = expandVertically() + fadeIn(),
                                 exit = shrinkVertically() + fadeOut(),
                             ) {
@@ -477,35 +593,23 @@ fun TabletMusicApp(
             }
         }
 
-        // 全屏正在播放页
-        AnimatedVisibility(
-            visible = showNowPlaying && playerState.current != null,
-            enter = slideInVertically(
-                animationSpec = tween(320),
-                initialOffsetY = { it },
-            ) + fadeIn(tween(220)),
-            exit = slideOutVertically(
-                animationSpec = tween(280),
-                targetOffsetY = { it },
-            ) + fadeOut(tween(200)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            NowPlayingScreen(
-                state = playerState,
-                favorites = favorites,
-                onClose = { showNowPlaying = false },
-                onToggle = { playerManager.togglePlayPause() },
-                onNext = { playerManager.next() },
-                onPrevious = { playerManager.previous() },
-                onSeek = { playerManager.seekTo(it) },
-                onToggleShuffle = { playerManager.toggleShuffle() },
-                onCycleRepeat = { playerManager.cycleRepeatMode() },
-                onToggleFavorite = toggleFavorite,
-                onAddToPlaylist = askAddToPlaylist,
-                onShare = { shareSong(context, it) },
-                onJumpTo = { playerManager.jumpToIndex(it) },
-                onRemoveFromQueue = { playerManager.removeFromQueue(it) },
-            )
+        // 全屏正在播放页（宽屏歌曲页由右侧常驻面板替代）
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val fullScreenSplit = maxWidth >= 960.dp && section == Section.SONGS && detail == null
+            AnimatedVisibility(
+                visible = showNowPlaying && playerState.current != null && !fullScreenSplit,
+                enter = slideInVertically(
+                    animationSpec = tween(320),
+                    initialOffsetY = { it },
+                ) + fadeIn(tween(220)),
+                exit = slideOutVertically(
+                    animationSpec = tween(280),
+                    targetOffsetY = { it },
+                ) + fadeOut(tween(200)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                nowPlayingContent(false, Modifier.fillMaxSize())
+            }
         }
     }
 

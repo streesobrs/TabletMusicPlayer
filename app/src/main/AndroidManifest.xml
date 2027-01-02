@@ -14,6 +14,8 @@
     <!-- Android 13+ 展示播放通知需要 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 系统均衡器音效设置 -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- 应用内检查更新（GitHub Releases）与下载安装包 -->
     <uses-permission android:name="android.permission.INTERNET" />
