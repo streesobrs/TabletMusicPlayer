@@ -77,6 +77,7 @@ VERSION_CODE=1
 - `VERSION_NAME`：展示给用户的版本名，采用语义化版本 `MAJOR.MINOR.PATCH`；当前 `0.0.1` 表示早期开发版本，`1.0.0` 起表示正式版
 - `app/build.gradle.kts` 同时读取两者写入 `defaultConfig`；临时覆盖可用 `-PversionName=... -PversionCode=...` 或同名环境变量
 - 应用内更新通过比较 `VERSION_NAME`（解析 `vX.Y.Z` 的 tag）判断是否有新版本，因此 **tag、VERSION_NAME、VERSION_CODE 三者必须同步递增**，`bumpVersion` 与发布流程已保证这一点
+- `version.properties` 始终保存**下一个待发布版本**：Debug 构建基于它生成 `X.Y.Z-debug.N`，正式发布直接发布当前 `X.Y.Z`，发布完成后再推进到 `X.Y.(Z+1)` 供后续 Debug 使用。因此版本顺序固定为 `0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1 → 0.0.4 → 0.0.5-debug.1`，不会出现正式版与同主版本测试版先后错乱
 
 本地手动递增版本号（同时更新 `VERSION_NAME` 与 `VERSION_CODE`）：
 
@@ -116,17 +117,18 @@ VERSION_CODE=1
 在 GitHub 仓库页面 **Actions → Release → Run workflow**，选择递增方式后执行：
 
 1. 运行单元测试 `:app:testDebugUnitTest`
-2. 确定版本号：
-   - 当前 `VERSION_NAME` 对应的 tag（如 `v0.0.1`）**尚不存在** → 直接发布当前版本（首次发版即 **v0.0.1 / versionCode 1**）
-   - tag **已存在** → 自动 patch +1（`0.0.2`、`0.0.3`…）并将 `VERSION_CODE` +1
+2. 确定发布版本号：
+   - 当前 `VERSION_NAME` 对应的 tag（如 `v0.0.5`）**尚不存在** → 直接发布当前版本（含此前所有 `X.Y.Z-debug.N` 构建）
+   - tag **已存在**（兼容旧状态，或重复发布当前版本）→ 自动 patch +1 并 `VERSION_CODE` +1 后再发布
    - 也可用输入参数手动指定：
      - `auto`（默认）：同上面的规则
      - `patch` / `minor` / `major`：按对应粒度递增后再发布
-     - `none`：保持当前版本号，仅重新打包并更新该 tag 的 Release
+     - `none`：保持当前版本号，仅重新打包并更新该 tag 的 Release（不推进下一版本）
 3. 构建开启 R8 混淆的 Release APK
-4. 生成 `update.json`（`channel: release`）与 `SHA256SUMS.txt`
+4. 生成 `update.json`（`channel: release`，含 `publishedAt` 发布时间）与 `SHA256SUMS.txt`
 5. 提交 `version.properties`（提交信息 `chore(release): vX.Y.Z [skip ci]`，不会触发 Debug 构建）并创建并推送 tag `vX.Y.Z`
 6. 创建 GitHub Release，上传 `TabletMusicPlayer-vX.Y.Z-release.apk`、`update.json` 与 `SHA256SUMS.txt`，自动生成 Release Notes，并自动将本次版本推送给正式版渠道的用户作为应用内更新源
+7. 把 `version.properties` 推进到下一个 patch 版本（提交信息 `chore(release): 开启下一版本开发 vX.Y.(Z+1) [skip ci]`），后续 Debug 构建即为 `X.Y.(Z+1)-debug.1`，主版本号一定高于刚发布的正式版
 
 其他规则：
 
@@ -148,7 +150,7 @@ VERSION_CODE=1
    - **更新渠道**（「设置 → 更新渠道」可切换，选择会持久化）：
      - **正式版 Release**（默认）：读取 `releases/latest/download/update.json`，对应 tag `vX.Y.Z` 与 `TabletMusicPlayer-vX.Y.Z-release.apk`
      - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-X.Y.Z-debug.N.apk`；同时读取正式版清单，两者按完整版本号取更高者推送
-   - 版本顺序与发布节奏一致：`0.0.2 → 0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1`。即主版本号更高者优先，同主版本正式版 > 预发布版，测试版之间按序号数值比较；这样在 `0.0.3-debug.2` 上会收到正式版 `0.0.3`，在 `0.0.3` 上会收到 `0.0.4-debug.1`
+   - 版本顺序与发布节奏一致：`0.0.2 → 0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1`。即主版本号更高者优先；同一主版本下正式版与测试版按 `update.json` 的 `publishedAt` 发布时间判断谁更新（时间缺失时沿用正式版优先），测试版之间按序号数值比较。这样 `0.0.3-debug.2` 会收到随后发布的正式版 `0.0.3`，而 `0.0.4-debug.2` 不会被提示“更新”到更早构建的正式版 `0.0.4`；在正式版 `0.0.4` 上会收到 `0.0.5-debug.1`
 2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
 3. **下载**：由 `UpdateDownloadService`（`foregroundServiceType="dataSync"`）在前台服务中把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，**息屏、锁屏、切到后台都会继续下载**；通知栏显示进度与「取消下载」按钮，对话框也实时同步进度。支持 HTTP Range 断点续传与网络波动自动重试（最多 3 次），完成后校验 `sha256`（若清单提供）并用 `PackageManager.getPackageArchiveInfo()` 确认是本应用的合法 APK
 4. **安装**：通过 `FileProvider`（authority `${applicationId}.fileprovider`）把安装包交给系统安装程序。首次安装会跳转系统「安装未知应用」授权页，授权返回后自动继续安装；已授权时直接弹出系统安装确认

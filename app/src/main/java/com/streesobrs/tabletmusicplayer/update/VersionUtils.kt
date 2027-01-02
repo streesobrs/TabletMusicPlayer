@@ -33,7 +33,9 @@ fun compareMainVersions(a: String, b: String): Int =
  * - 正式版渠道只看正式版；
  * - 测试版渠道按版本顺序取更高的一个（`0.0.3 > 0.0.3-debug.2`，
  *   `0.0.4-debug.1 > 0.0.3`），与发布顺序
- *   `0.0.2 → 0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1` 保持一致。
+ *   `0.0.2 → 0.0.3-debug.1 → 0.0.3-debug.2 → 0.0.3 → 0.0.4-debug.1` 保持一致；
+ * - 同一主版本下（如正式版 `0.0.4` 与测试版 `0.0.4-debug.2`），以实际发布时间更晚者为准，
+ *   避免正式版先发布、之后又推送同主版本测试版时被误判为“正式版更新”。
  */
 fun pickUpdateCandidate(
     channel: UpdateChannel,
@@ -44,9 +46,24 @@ fun pickUpdateCandidate(
     UpdateChannel.DEBUG -> when {
         debug == null -> release
         release == null -> debug
-        compareVersions(release.versionName, debug.versionName) >= 0 -> release
-        else -> debug
+        else -> pickNewerForDebugChannel(debug, release)
     }
+}
+
+private fun pickNewerForDebugChannel(debug: UpdateInfo, release: UpdateInfo): UpdateInfo {
+    val mainCmp = compareMainVersions(release.versionName, debug.versionName)
+    if (mainCmp != 0) return if (mainCmp > 0) release else debug
+    val debugAt = parsePublishedAt(debug.publishedAt)
+    val releaseAt = parsePublishedAt(release.publishedAt)
+    if (debugAt != null && releaseAt != null && debugAt > releaseAt) return debug
+    return release
+}
+
+/** 解析 ISO-8601 发布时间（如 2027-01-02T08:35:29Z）；无法解析或为空时返回 null。 */
+fun parsePublishedAt(raw: String): Long? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    return runCatching { java.time.Instant.parse(text).toEpochMilli() }.getOrNull()
 }
 
 private data class ParsedVersion(val main: List<Int>, val pre: List<String>?)

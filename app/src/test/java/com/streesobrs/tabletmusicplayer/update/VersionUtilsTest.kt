@@ -70,4 +70,13 @@ class VersionUtilsTest {
         assertTrue(compareVersions("0.0.10", "0.0.9") > 0)
         assertTrue(compareVersions("0.10.0", "0.9.0") > 0)
     }
+
+    @Test
+    fun publishedAtParsesIsoTimestamps() {
+        val earlier = parsePublishedAt("2027-01-02T08:35:29Z")!!
+        val later = parsePublishedAt("2027-01-02T09:10:00Z")!!
+        assertTrue(later > earlier)
+        assertEquals(null, parsePublishedAt(""))
+        assertEquals(null, parsePublishedAt("not a time"))
+    }
 }

@@ -109,6 +109,7 @@ jobs:
           export NOTES APK_NAME DEBUG_NAME
           python3 - <<'PY'
           import hashlib, json, os
+          from datetime import datetime, timezone
           repo = os.environ["GITHUB_REPOSITORY"]
           apk_name = os.environ["APK_NAME"]
           apk = f"dist-debug/{apk_name}"
@@ -122,6 +123,7 @@ jobs:
               "apkUrl": f"https://github.com/{repo}/releases/download/debug-latest/{apk_name}",
               "sizeBytes": os.path.getsize(apk),
               "sha256": h.hexdigest(),
+              "publishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "notes": os.environ.get("NOTES", ""),
           }
           with open("dist-debug/update.json", "w", encoding="utf-8") as f:

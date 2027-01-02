@@ -2,8 +2,10 @@ name: Release
 
 # 只有手动触发才会发布正式版：仓库 Actions 页面 → Release → Run workflow（选择递增方式）
 # 日常推送到 master 只会运行 Debug 工作流构建测试版，不会改动版本号，也不会发布正式版
-# 版本规则（auto）：当前 VERSION_NAME 对应的 tag 尚不存在时直接发布当前版本（首次发布 v0.0.1）；
-# 已存在时自动 patch +1（0.0.2、0.0.3…），同时 versionCode +1，遵循 Android 版本号规范。
+# 版本顺序：X.Y.Z-debug.1 → X.Y.Z-debug.2 → X.Y.Z（正式版）→ X.Y.(Z+1)-debug.1
+# version.properties 始终保存“下一个待发布版本”：Debug 构建基于它生成 X.Y.Z-debug.N；
+# 正式发布时直接发布当前版本 X.Y.Z，发布完成后再把 version.properties 推进到 X.Y.(Z+1)，
+# 这样后续 Debug 构建的主版本号一定排在刚发布的正式版之后，不会出现同主版本正式版 / 测试版先后错乱。
 on:
   workflow_dispatch:
     inputs:
@@ -57,7 +59,7 @@ jobs:
       - name: 运行单元测试
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
-      - name: 递增版本号
+      - name: 确定发布版本号
         id: version
         env:
           BUMP: ${{ inputs.bump || 'auto' }}
@@ -66,20 +68,24 @@ jobs:
           chmod +x gradlew
           CURRENT_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
           CURRENT_TAG="v${CURRENT_NAME}"
-          if [ "$BUMP" = "auto" ]; then
+          ADVANCE_NEXT=1
+          if [ "$BUMP" = "none" ]; then
+            echo "保持当前版本 ${CURRENT_TAG}（重新打包，不推进版本号）"
+            ADVANCE_NEXT=0
+          elif [ "$BUMP" = "auto" ]; then
             if git rev-parse -q --verify "refs/tags/${CURRENT_TAG}" > /dev/null; then
-              echo "标签 ${CURRENT_TAG} 已存在，自动递增 patch 版本"
+              # 兼容旧状态：当前版本的 tag 已存在（之前已发布过），先递增 patch 再发布
+              echo "标签 ${CURRENT_TAG} 已存在，自动递增 patch 后发布"
               ./gradlew bumpVersion -PbumpPart=patch --console=plain
             else
-              echo "版本 ${CURRENT_TAG} 尚未发布，直接发布当前版本"
+              echo "当前版本 ${CURRENT_TAG} 尚未发布，直接发布当前版本"
             fi
-          elif [ "$BUMP" = "none" ]; then
-            echo "保持当前版本 ${CURRENT_TAG}"
           else
             ./gradlew bumpVersion -PbumpPart="$BUMP" --console=plain
           fi
           VERSION_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
           VERSION_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d= -f2 | tr -d '\r')
+          echo "advanceNext=$ADVANCE_NEXT" >> "$GITHUB_OUTPUT"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
@@ -127,6 +133,7 @@ jobs:
           export NOTES
           python3 - <<'PY'
           import hashlib, json, os
+          from datetime import datetime, timezone
           repo = os.environ["GITHUB_REPOSITORY"]
           tag = os.environ["TAG"]
           apk = f"dist/TabletMusicPlayer-{tag}-release.apk"
@@ -141,6 +148,7 @@ jobs:
               "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(apk)}",
               "sizeBytes": os.path.getsize(apk),
               "sha256": h.hexdigest(),
+              "publishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "notes": os.environ.get("NOTES", ""),
           }
           with open("dist/update.json", "w", encoding="utf-8") as f:
@@ -180,3 +188,20 @@ jobs:
             dist/*.apk
             dist/update.json
             dist/SHA256SUMS.txt
+
+      # 发布完成后再推进到下一个开发版本：后续 Debug 构建使用 X.Y.(Z+1)-debug.N，排在刚发布的正式版之后
+      - name: 推进到下一个开发版本
+        if: ${{ steps.version.outputs.advanceNext == '1' }}
+        env:
+          RELEASED_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ./gradlew bumpVersion -PbumpPart=patch --console=plain
+          NEXT_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
+          NEXT_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d= -f2 | tr -d '\r')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.properties
+          git commit -m "chore(release): 开启下一版本开发 v${NEXT_NAME} [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "已发布 ${RELEASED_TAG}，后续 Debug 构建将使用 v${NEXT_NAME}（versionCode ${NEXT_CODE}）"

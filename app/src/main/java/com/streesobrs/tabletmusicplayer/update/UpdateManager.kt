@@ -168,7 +168,7 @@ class UpdateManager(context: Context) {
                 val info = withContext(Dispatchers.IO) { fetchLatestForChannel(channel) }
                 // 检查期间用户切换了渠道，丢弃过期结果
                 if (_channel.value != channel) return@launch
-                if (info != null && isNewerVersion(info.versionName, currentVersionName)) {
+                if (info != null && isNewerVersion(info, currentVersionName)) {
                     _state.update { it.copy(status = UpdateStatus.Available(info), dialogVisible = true) }
                 } else {
                     _state.update { it.copy(status = UpdateStatus.UpToDate, dialogVisible = false) }
@@ -192,9 +192,27 @@ class UpdateManager(context: Context) {
         }
     }
 
-    /** 判断远端版本是否排在已安装版本之后：0.0.2 → 0.0.3-debug.N → 0.0.3 → 0.0.4-debug.1 */
-    private fun isNewerVersion(infoVersion: String, current: String): Boolean =
-        compareVersions(infoVersion, current) > 0
+    /**
+     * 判断远端版本是否排在已安装版本之后：0.0.2 → 0.0.3-debug.N → 0.0.3 → 0.0.4-debug.1。
+     * 同一主版本下，若正式版发布时间早于本机测试版的安装时间，说明该正式版是更早的构建，
+     * 不应把测试版用户“更新”回旧代码。
+     */
+    private fun isNewerVersion(info: UpdateInfo, current: String): Boolean {
+        val cmp = compareVersions(info.versionName, current)
+        if (cmp <= 0) return false
+        if (compareMainVersions(info.versionName, current) == 0 &&
+            '-' in current && '-' !in info.versionName
+        ) {
+            val published = parsePublishedAt(info.publishedAt)
+            if (published != null) {
+                val installedAt = runCatching {
+                    appContext.packageManager.getPackageInfo(appContext.packageName, 0).lastUpdateTime
+                }.getOrDefault(0L)
+                if (installedAt > 0L && published < installedAt) return false
+            }
+        }
+        return true
+    }
 
     /** 重新展示更新弹窗（例如用户之前点了“稍后”）。 */
     fun showDialog() {
