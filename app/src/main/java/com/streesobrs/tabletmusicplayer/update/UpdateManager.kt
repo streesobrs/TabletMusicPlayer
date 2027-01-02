@@ -432,7 +432,9 @@ class UpdateManager(context: Context) {
                 UpdateChannel.RELEASE ->
                     apkNames.firstOrNull { it.first.endsWith("-release.apk", ignoreCase = true) }
                         ?: apkNames.firstOrNull { !it.first.contains("debug", ignoreCase = true) }
-                UpdateChannel.DEBUG -> apkNames.firstOrNull { it.first.contains("debug", ignoreCase = true) }
+                UpdateChannel.DEBUG ->
+                    apkNames.firstOrNull { it.first.equals("TabletMusicPlayer-$versionName.apk", ignoreCase = true) }
+                        ?: apkNames.firstOrNull { it.first.contains("debug", ignoreCase = true) }
             } ?: throw IOException(
                 if (channel == UpdateChannel.DEBUG) "测试版未附带 APK 安装包" else "最新版本未附带 APK 安装包"
             )

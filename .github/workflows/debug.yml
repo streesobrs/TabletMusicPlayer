@@ -54,9 +54,13 @@ jobs:
           VERSION_NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '\r')
           # 从上一次 debug-latest 正文读取序号；VERSION_NAME 变更时从 1 重新开始
           LAST_VERSION=""
-          if gh release view debug-latest --json body --jq '.body' > "$RUNNER_TEMP/last_debug_body.txt" 2>/dev/null; then
-            LAST_VERSION=$(grep -m1 '^VERSION:' "$RUNNER_TEMP/last_debug_body.txt" | sed 's/^VERSION:[[:space:]]*//' | tr -d '\r')
-          fi
+          for attempt in 1 2 3; do
+            if gh release view debug-latest --json body --jq '.body' > "$RUNNER_TEMP/last_debug_body.txt" 2>/dev/null; then
+              LAST_VERSION=$(grep -m1 '^VERSION:' "$RUNNER_TEMP/last_debug_body.txt" | sed 's/^VERSION:[[:space:]]*//' | tr -d '\r')
+              break
+            fi
+            sleep 2
+          done
           LAST_MAIN="${LAST_VERSION%%-debug.*}"
           LAST_NUM="${LAST_VERSION##*-debug.}"
           if [[ "$LAST_MAIN" == "$VERSION_NAME" && "$LAST_NUM" =~ ^[0-9]+$ ]]; then
@@ -157,7 +161,31 @@ jobs:
       - name: 最后上传更新清单（保证 APK 已就绪后才生效）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload debug-latest dist-debug/update.json --clobber
+        run: |
+          set -euo pipefail
+          # GitHub 删除 / 覆盖资产偶发 500：先删除旧清单再上传，失败重试
+          for attempt in 1 2 3; do
+            ids=$(gh release view debug-latest --json assets --jq '.assets[] | select(.name == "update.json") | .id' 2>/dev/null) || ids=""
+            if [ -z "$ids" ]; then break; fi
+            delete_ok=1
+            for id in $ids; do
+              if ! gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" >/dev/null; then
+                delete_ok=0
+              fi
+            done
+            if [ "$delete_ok" -eq 1 ]; then break; fi
+            echo "第 $attempt 次删除旧 update.json 失败，重试…"
+            sleep 3
+          done
+          for attempt in 1 2 3; do
+            if gh release upload debug-latest dist-debug/update.json; then
+              exit 0
+            fi
+            echo "第 $attempt 次上传 update.json 失败，重试…"
+            sleep 3
+          done
+          echo "update.json 上传失败，终止发布以避免客户端读到旧清单"
+          exit 1
 
       - name: 清理旧版本 Debug APK 资产
         env:
@@ -168,6 +196,6 @@ jobs:
           CURRENT="TabletMusicPlayer-${DEBUG_NAME}.apk"
           gh release view debug-latest --json assets --jq '.assets[].name' | while read -r name; do
             if [[ "$name" == "TabletMusicPlayer-debug.apk" || "$name" == TabletMusicPlayer-*-debug.*.apk ]] && [[ "$name" != "$CURRENT" ]]; then
-              gh release delete-asset debug-latest "$name" --yes
+              gh release delete-asset debug-latest "$name" --yes || echo "跳过清理 $name"
             fi
-          done
+          done || echo "跳过旧 APK 清理（查询资产失败）"
