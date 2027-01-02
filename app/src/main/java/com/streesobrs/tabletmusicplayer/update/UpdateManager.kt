@@ -122,6 +122,7 @@ class UpdateManager(context: Context) {
     private var appInForeground = false
 
     init {
+        cleanupInstalledApk()
         restorePendingDownload()
     }
 
@@ -146,6 +147,7 @@ class UpdateManager(context: Context) {
             runCatching { UpdateDownloadService.cancel(appContext) }
         }
         clearPendingInfo()
+        File(updateDir(), APK_FILE_NAME).delete()
         File(updateDir(), PART_FILE_NAME).delete()
         _state.value = UpdateUiState()
         checkForUpdates(manual = true)
@@ -282,10 +284,11 @@ class UpdateManager(context: Context) {
             _messages.tryEmit("安装包已失效，请重新下载")
             return
         }
-        if (info.sha256.isNotEmpty() && !verifySha256(apk, info.sha256)) {
+        if (!isValidApk(apk, info)) {
             apk.delete()
+            File(updateDir(), PART_FILE_NAME).delete()
             _state.update { it.copy(status = UpdateStatus.Available(info), dialogVisible = true) }
-            _messages.tryEmit("安装包与更新清单不一致，请重新下载（若开着加速器/代理建议先关闭）")
+            _messages.tryEmit("安装包与目标版本不一致或校验失败，已清理旧缓存，请重新下载（若开着加速器/代理建议先关闭）")
             return
         }
         if (!canInstallPackages()) {
@@ -309,16 +312,25 @@ class UpdateManager(context: Context) {
     /** 从系统设置或下载通知返回应用时调用：展示安装提示，已授权则自动继续安装。 */
     fun onAppResume() {
         appInForeground = true
+        cleanupInstalledApk()
         restorePendingDownload()
         when (val status = _state.value.status) {
             is UpdateStatus.NeedsPermission -> {
-                if (canInstallPackages()) {
+                if (!isNewerThanInstalled(status.info)) {
+                    clearInstalledUpdateState()
+                } else if (canInstallPackages()) {
                     installDownloadedUpdate()
                 } else {
                     _state.update { it.copy(dialogVisible = true) }
                 }
             }
-            is UpdateStatus.Downloaded -> _state.update { it.copy(dialogVisible = true) }
+            is UpdateStatus.Downloaded -> {
+                if (!isNewerThanInstalled(status.info)) {
+                    clearInstalledUpdateState()
+                } else {
+                    _state.update { it.copy(dialogVisible = true) }
+                }
+            }
             else -> Unit
         }
     }
@@ -535,6 +547,9 @@ class UpdateManager(context: Context) {
 
             val apkUrl = picked.second.optString("browser_download_url").takeIf { it.isNotBlank() }
                 ?: throw IOException("安装包下载地址无效")
+            // GitHub API 的资产信息里可能带有 digest（如 "sha256:..."），可用时一并作为校验依据
+            val digest = picked.second.optString("digest").trim().lowercase()
+            val sha256 = if (digest.startsWith("sha256:")) digest.removePrefix("sha256:").trim() else ""
 
             return UpdateInfo(
                 versionName = versionName,
@@ -543,6 +558,7 @@ class UpdateManager(context: Context) {
                 releaseUrl = json.optString("html_url"),
                 sizeBytes = picked.second.optLong("size"),
                 publishedAt = json.optString("published_at"),
+                sha256 = sha256,
             )
         } finally {
             conn.disconnect()
@@ -664,7 +680,56 @@ class UpdateManager(context: Context) {
         @Suppress("DEPRECATION")
         val archiveInfo = appContext.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
             ?: return false
-        return archiveInfo.packageName == appContext.packageName
+        if (archiveInfo.packageName != appContext.packageName) return false
+        val archiveVersion = archiveInfo.versionName?.trim().orEmpty()
+            .removePrefix("v").removePrefix("V")
+        val expectedVersion = info.versionName.trim().removePrefix("v").removePrefix("V")
+        // 必须校验版本号一致：仅比对包名会让上一次更新残留的旧缓存（例如 debug 包）被当成新版本安装
+        return expectedVersion.isNotEmpty() && archiveVersion == expectedVersion
+    }
+
+    private fun archivedVersionName(file: File): String? {
+        @Suppress("DEPRECATION")
+        val info = runCatching {
+            appContext.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        }.getOrNull() ?: return null
+        return info.versionName?.trim()?.removePrefix("v")?.removePrefix("V")
+    }
+
+    private fun isNewerThanInstalled(info: UpdateInfo): Boolean =
+        compareVersions(info.versionName, currentVersionName) > 0
+
+    /**
+     * 安装完成后清理缓存：缓存 APK 的版本不高于当前已安装版本时，说明它已经安装过或已过期，
+     * 直接删除，避免下一次更新时被误当成新安装包复用。
+     */
+    private fun cleanupInstalledApk() {
+        val apk = File(updateDir(), APK_FILE_NAME)
+        if (!apk.exists()) return
+        val archiveVersion = archivedVersionName(apk)
+        val pending = pendingDownloadInfo()
+        val installed = currentVersionName
+        val archiveAlreadyInstalled = archiveVersion != null && archiveVersion.isNotEmpty() &&
+            compareVersions(archiveVersion, installed) <= 0
+        val pendingAlreadyInstalled = pending != null &&
+            compareVersions(pending.versionName, installed) <= 0
+        if (!archiveAlreadyInstalled && !pendingAlreadyInstalled) return
+        apk.delete()
+        File(updateDir(), PART_FILE_NAME).delete()
+        clearPendingInfo()
+        val status = _state.value.status
+        val staleStatus = (status is UpdateStatus.Downloaded && !isNewerThanInstalled(status.info)) ||
+            (status is UpdateStatus.NeedsPermission && !isNewerThanInstalled(status.info))
+        if (staleStatus) {
+            _state.update { it.copy(status = UpdateStatus.UpToDate, dialogVisible = false) }
+        }
+    }
+
+    private fun clearInstalledUpdateState() {
+        File(updateDir(), APK_FILE_NAME).delete()
+        File(updateDir(), PART_FILE_NAME).delete()
+        clearPendingInfo()
+        _state.update { it.copy(status = UpdateStatus.UpToDate, dialogVisible = false) }
     }
 
     private fun verifySha256(file: File, expected: String): Boolean = runCatching {
