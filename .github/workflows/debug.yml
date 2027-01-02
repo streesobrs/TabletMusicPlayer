@@ -84,14 +84,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist-debug
-          cp app/build/outputs/apk/debug/app-debug.apk dist-debug/TabletMusicPlayer-debug.apk
-          (cd dist-debug && sha256sum *.apk > SHA256SUMS.txt)
+          APK_NAME="TabletMusicPlayer-${DEBUG_NAME}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist-debug/${APK_NAME}"
+          (cd dist-debug && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
           NOTES="$(git log -1 --pretty=%s)"
-          export NOTES
+          export NOTES APK_NAME DEBUG_NAME
           python3 - <<'PY'
           import hashlib, json, os
           repo = os.environ["GITHUB_REPOSITORY"]
-          apk = "dist-debug/TabletMusicPlayer-debug.apk"
+          apk_name = os.environ["APK_NAME"]
+          apk = f"dist-debug/{apk_name}"
           h = hashlib.sha256()
           with open(apk, "rb") as f:
               for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -99,7 +101,7 @@ jobs:
           data = {
               "channel": "debug",
               "versionName": os.environ["DEBUG_NAME"],
-              "apkUrl": f"https://github.com/{repo}/releases/download/debug-latest/TabletMusicPlayer-debug.apk",
+              "apkUrl": f"https://github.com/{repo}/releases/download/debug-latest/{apk_name}",
               "sizeBytes": os.path.getsize(apk),
               "sha256": h.hexdigest(),
               "notes": os.environ.get("NOTES", ""),
@@ -118,7 +120,7 @@ jobs:
           git tag -f debug-latest
           git push -f origin refs/tags/debug-latest
 
-      - name: 发布 Debug 测试版（滚动预发布）
+      - name: 发布 Debug APK（唯一文件名，避免同名资产覆盖与 CDN 缓存）
         uses: softprops/action-gh-release@v2
         with:
           tag_name: debug-latest
@@ -135,6 +137,23 @@ jobs:
           overwrite_files: true
           fail_on_unmatched_files: true
           files: |
-            dist-debug/TabletMusicPlayer-debug.apk
-            dist-debug/update.json
+            dist-debug/TabletMusicPlayer-${{ steps.version.outputs.debugName }}.apk
             dist-debug/SHA256SUMS.txt
+
+      - name: 最后上传更新清单（保证 APK 已就绪后才生效）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload debug-latest dist-debug/update.json --clobber
+
+      - name: 清理旧版本 Debug APK 资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEBUG_NAME: ${{ steps.version.outputs.debugName }}
+        run: |
+          set -euo pipefail
+          CURRENT="TabletMusicPlayer-${DEBUG_NAME}.apk"
+          gh release view debug-latest --json assets --jq '.assets[].name' | while read -r name; do
+            if [[ "$name" == "TabletMusicPlayer-debug.apk" || "$name" == TabletMusicPlayer-*-debug.*.apk ]] && [[ "$name" != "$CURRENT" ]]; then
+              gh release delete-asset debug-latest "$name" --yes
+            fi
+          done

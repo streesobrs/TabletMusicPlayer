@@ -106,7 +106,7 @@ VERSION_CODE=1
 1. 读取 `version.properties` 里的 `VERSION_NAME`，拼出测试版版本号 `X.Y.Z-debug.<GITHUB_RUN_NUMBER>`（同一工作流内序号单调递增）
 2. 运行单元测试 `:app:testDebugUnitTest`
 3. 构建 Debug APK（与正式版共用同一签名证书）
-4. 生成 `update.json`（`channel: debug`）、`TabletMusicPlayer-debug.apk`、`SHA256SUMS.txt`
+4. 生成 `update.json`（`channel: debug`）、`TabletMusicPlayer-X.Y.Z-debug.N.apk`（每次构建唯一文件名，避免同名覆盖导致的 CDN/代理缓存）、`SHA256SUMS.txt`，先上传 APK 再上传 `update.json`，并清理旧版本 APK 资产
 5. 强制移动标签 `debug-latest`，更新同名滚动预发布（prerelease，不占 Latest），作为应用内 **Debug 测试版渠道** 的更新源
 
 提交信息带 `[skip ci]` / `[skip debug]` 时跳过（所以 Release 工作流提交的版本号 commit 不会触发它）。
@@ -147,7 +147,7 @@ VERSION_CODE=1
 1. **检查更新**：启动应用时静默检查；或在「设置 → 检查更新」手动触发。优先读取 Release 附件中的 `update.json`，读取失败再回退 GitHub API。拿到版本号与 `.apk` 地址后，用 `compareVersions()` 与当前版本比较
    - **更新渠道**（「设置 → 更新渠道」可切换，选择会持久化）：
      - **正式版 Release**（默认）：读取 `releases/latest/download/update.json`，对应 tag `vX.Y.Z` 与 `TabletMusicPlayer-vX.Y.Z-release.apk`
-     - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-debug.apk`
+     - **测试版 Debug**：读取 `releases/download/debug-latest/update.json`，版本号为 `X.Y.Z-debug.N`，对应 `TabletMusicPlayer-X.Y.Z-debug.N.apk`
    - 版本比较支持预发布后缀：正式版 > 同主版本测试版（`0.0.1` > `0.0.1-debug.12`），测试版之间按构建号数值比较；在正式版上切到 Debug 渠道会直接提示同主版本的测试版，切回 Release 则会提示装回正式版
 2. **发现新版本**：弹出对话框显示当前版本 → 新版本、安装包大小与更新日志（由 GitHub Release Notes 生成）
 3. **下载**：在应用内把 APK 下载到 `cacheDir/update/TabletMusicPlayer-update.apk`，对话框实时显示进度与已下载大小，可取消；下载完成后用 `PackageManager.getPackageArchiveInfo()` 校验确实是本应用的合法 APK

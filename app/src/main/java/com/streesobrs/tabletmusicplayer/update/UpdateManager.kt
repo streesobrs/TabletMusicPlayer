@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.streesobrs.tabletmusicplayer.util.HashUtils
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -54,6 +55,7 @@ data class UpdateInfo(
     val releaseUrl: String,
     val sizeBytes: Long,
     val publishedAt: String,
+    val sha256: String = "",
 )
 
 sealed interface UpdateStatus {
@@ -278,6 +280,12 @@ class UpdateManager(context: Context) {
             _messages.tryEmit("安装包已失效，请重新下载")
             return
         }
+        if (info.sha256.isNotEmpty() && !verifySha256(apk, info.sha256)) {
+            apk.delete()
+            _state.update { it.copy(status = UpdateStatus.Available(info), dialogVisible = true) }
+            _messages.tryEmit("安装包与更新清单不一致，请重新下载（若开着加速器/代理建议先关闭）")
+            return
+        }
         if (!canInstallPackages()) {
             _state.update { it.copy(status = UpdateStatus.NeedsPermission(info), dialogVisible = true) }
             openInstallPermissionSettings()
@@ -379,6 +387,7 @@ class UpdateManager(context: Context) {
                 releaseUrl = "$GITHUB_WEB/releases",
                 sizeBytes = json.optLong("sizeBytes"),
                 publishedAt = json.optString("publishedAt"),
+                sha256 = json.optString("sha256").trim().lowercase(),
             )
         } finally {
             conn.disconnect()
@@ -466,7 +475,10 @@ class UpdateManager(context: Context) {
         if (part.exists()) part.delete()
         if (target.exists()) target.delete()
 
-        val conn = openConnection(info.downloadUrl, acceptJson = false)
+        // 带版本号的查询参数绕开代理 / CDN 对同名 debug-latest 资产的旧缓存
+        val downloadUrl = info.downloadUrl +
+            (if ('?' in info.downloadUrl) "&" else "?") + "v=${info.versionName}"
+        val conn = openConnection(downloadUrl, acceptJson = false)
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("下载失败（HTTP $code）")
@@ -513,6 +525,9 @@ class UpdateManager(context: Context) {
             }
 
             if (part.length() <= 0L) throw IOException("下载的文件为空")
+            if (info.sha256.isNotEmpty() && !verifySha256(part, info.sha256)) {
+                throw IOException("安装包校验失败，可能命中了旧缓存，请关闭加速器/代理后重试")
+            }
             @Suppress("DEPRECATION")
             val archiveInfo = appContext.packageManager.getPackageArchiveInfo(part.absolutePath, 0)
                 ?: throw IOException("下载的文件不是有效的 APK 安装包")
@@ -526,6 +541,10 @@ class UpdateManager(context: Context) {
         }
     }
 
+    private fun verifySha256(file: File, expected: String): Boolean = runCatching {
+        HashUtils.sha256Hex(file).equals(expected, ignoreCase = true)
+    }.getOrDefault(false)
+
     private fun openConnection(rawUrl: String, acceptJson: Boolean): HttpURLConnection {
         var current = URL(rawUrl)
         repeat(MAX_REDIRECTS) {
@@ -533,6 +552,8 @@ class UpdateManager(context: Context) {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("User-Agent", "TabletMusicPlayer/${currentVersionName}")
                 if (acceptJson) {
                     setRequestProperty("Accept", "application/vnd.github+json")
